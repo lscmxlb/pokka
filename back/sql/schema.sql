@@ -1,0 +1,169 @@
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('guest', 'registered')),
+  identifier TEXT UNIQUE,
+  display_name TEXT NOT NULL,
+  avatar TEXT NOT NULL DEFAULT 'spade',
+  role TEXT NOT NULL DEFAULT 'player' CHECK (role IN ('player', 'admin')),
+  banned BOOLEAN NOT NULL DEFAULT FALSE,
+  balance BIGINT NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS otp_codes (
+  identifier TEXT PRIMARY KEY,
+  code_hash TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS wallet_ledger (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  delta BIGINT NOT NULL,
+  balance_after BIGINT NOT NULL,
+  reason TEXT NOT NULL,
+  ref_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_wallet_ledger_user ON wallet_ledger (user_id, id DESC);
+
+CREATE TABLE IF NOT EXISTS rooms (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  host_id TEXT NOT NULL REFERENCES users(id),
+  host_name TEXT NOT NULL,
+  small_blind INTEGER NOT NULL,
+  big_blind INTEGER NOT NULL,
+  starting_chips INTEGER NOT NULL,
+  max_players INTEGER NOT NULL,
+  turn_timeout_sec INTEGER NOT NULL,
+  allow_rebuy BOOLEAN NOT NULL DEFAULT TRUE,
+  is_private BOOLEAN NOT NULL DEFAULT FALSE,
+  password_hash TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'closed')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS hands (
+  id BIGSERIAL PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  room_name TEXT NOT NULL,
+  hand_number INTEGER NOT NULL,
+  community_cards JSONB NOT NULL DEFAULT '[]'::jsonb,
+  players JSONB NOT NULL DEFAULT '[]'::jsonb,
+  events JSONB NOT NULL DEFAULT '[]'::jsonb,
+  pots JSONB NOT NULL DEFAULT '[]'::jsonb,
+  message TEXT NOT NULL DEFAULT '',
+  played_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_hands_room ON hands (room_id, hand_number);
+
+CREATE TABLE IF NOT EXISTS hand_participants (
+  hand_id BIGINT NOT NULL REFERENCES hands(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  PRIMARY KEY (hand_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_hand_participants_user ON hand_participants (user_id, hand_id DESC);
+
+CREATE TABLE IF NOT EXISTS user_stats (
+  user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+  hands_played INTEGER NOT NULL DEFAULT 0,
+  hands_won INTEGER NOT NULL DEFAULT 0,
+  net_chips BIGINT NOT NULL DEFAULT 0,
+  biggest_win BIGINT NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS app_settings (
+  key TEXT PRIMARY KEY,
+  value JSONB NOT NULL,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO app_settings (key, value)
+VALUES ('announcement', '{"text":"欢迎来到 Poker Hall 德州扑克大厅。本平台仅使用虚拟筹码，禁止任何形式的真钱交易。","enabled":true}'::jsonb)
+ON CONFLICT (key) DO NOTHING;
+
+-- ============ Points / Levels / Items (v1.1) ============
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS points BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS level INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS online_seconds BIGINT NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS equipped_frame TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS equipped_title TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS equipped_theme TEXT;
+
+CREATE TABLE IF NOT EXISTS levels (
+  level INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  min_points BIGINT NOT NULL UNIQUE
+);
+INSERT INTO levels (level, name, min_points) VALUES
+  (1, '新手', 0),
+  (2, '进阶', 100),
+  (3, '高手', 300),
+  (4, '大师', 800),
+  (5, '传奇', 2000)
+ON CONFLICT (level) DO NOTHING;
+
+CREATE TABLE IF NOT EXISTS points_ledger (
+  id BIGSERIAL PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  delta BIGINT NOT NULL,
+  points_after BIGINT NOT NULL,
+  reason TEXT NOT NULL,
+  ref_id TEXT,
+  note TEXT,
+  operator_id TEXT,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_points_ledger_user ON points_ledger (user_id, id DESC);
+CREATE INDEX IF NOT EXISTS idx_points_ledger_created ON points_ledger (created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS uq_points_ledger_ref
+  ON points_ledger (user_id, reason, ref_id)
+  WHERE ref_id IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS online_daily (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  day DATE NOT NULL,
+  seconds DOUBLE PRECISION NOT NULL DEFAULT 0,
+  points BIGINT NOT NULL DEFAULT 0,
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, day)
+);
+
+CREATE TABLE IF NOT EXISTS items (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL CHECK (type IN ('frame', 'title', 'theme')),
+  price BIGINT NOT NULL CHECK (price >= 0),
+  points_price BIGINT NOT NULL DEFAULT 0 CHECK (points_price >= 0),
+  points_award BIGINT NOT NULL DEFAULT 0 CHECK (points_award >= 0),
+  active BOOLEAN NOT NULL DEFAULT TRUE,
+  payload JSONB NOT NULL DEFAULT '{}'::jsonb,
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+ALTER TABLE items ADD COLUMN IF NOT EXISTS points_price BIGINT NOT NULL DEFAULT 0;
+
+CREATE TABLE IF NOT EXISTS user_items (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  item_id TEXT NOT NULL REFERENCES items(id) ON DELETE CASCADE,
+  acquired_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, item_id)
+);
+CREATE INDEX IF NOT EXISTS idx_user_items_user ON user_items (user_id);
+
+INSERT INTO items (id, name, description, type, price, points_award, active, payload, sort_order) VALUES
+  ('frame_gold', '鎏金边框', '闪耀金色头像边框，彰显尊贵身份。', 'frame', 500, 50, TRUE, '{"color":"#e8b84a","glow":"#ffd978"}'::jsonb, 10),
+  ('frame_emerald', '翡翠边框', '温润翡翠绿头像边框，沉稳雅致。', 'frame', 1200, 120, TRUE, '{"color":"#2fbf8f","glow":"#7ef0c8"}'::jsonb, 20),
+  ('title_roller', '豪客', '大胆下注者的专属称号。', 'title', 800, 80, TRUE, '{"color":"#f0c36b"}'::jsonb, 30),
+  ('title_lucky', '幸运星', '牌桌上的幸运之星。', 'title', 300, 30, TRUE, '{"color":"#8fd3ff"}'::jsonb, 40),
+  ('theme_emerald', '翡翠牌桌', '将牌桌绒布更换为翡翠绿主题。', 'theme', 1500, 150, TRUE, '{"felt":"#0f5132","feltDark":"#093a24","accent":"#5fe0b0"}'::jsonb, 50),
+  ('theme_midnight', '午夜牌桌', '深邃午夜蓝牌桌主题。', 'theme', 2000, 200, TRUE, '{"felt":"#1c2a5e","feltDark":"#0f1738","accent":"#8fb0ff"}'::jsonb, 60)
+ON CONFLICT (id) DO NOTHING;
+
+INSERT INTO app_settings (key, value)
+VALUES ('points_rules', '{"handWinPointsPer100":20,"handLossPointsPer100":10,"onlinePointsPerMinute":2,"onlineDailyCapMinutes":120}'::jsonb)
+ON CONFLICT (key) DO NOTHING;

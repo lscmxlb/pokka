@@ -1,0 +1,319 @@
+export type Role = 'player' | 'admin';
+export type UserKind = 'guest' | 'registered';
+
+export type ItemType = 'frame' | 'title' | 'theme';
+export type RankingPeriod = 'overall' | 'daily' | 'weekly';
+
+export interface PublicUser {
+  id: string;
+  kind: UserKind;
+  identifier: string | null;
+  displayName: string;
+  avatar: string;
+  role: Role;
+  balance: number;
+  points: number;
+  level: number;
+  levelName: string;
+  onlineSeconds: number;
+  equippedFrame: string | null;
+  equippedTitle: string | null;
+  equippedTheme: string | null;
+  createdAt: number;
+}
+
+export interface UserLevel {
+  level: number;
+  name: string;
+  minPoints: number;
+}
+
+export interface PointsRules {
+  handWinPointsPer100: number;
+  handLossPointsPer100: number;
+  onlinePointsPerMinute: number;
+  onlineDailyCapMinutes: number;
+}
+
+export interface PointsEntry {
+  id: number;
+  userId?: string;
+  userName?: string | null;
+  operatorName?: string | null;
+  delta: number;
+  pointsAfter: number;
+  reason: string;
+  refId: string | null;
+  note: string | null;
+  operatorId: string | null;
+  createdAt: number;
+}
+
+export interface ItemDefinition {
+  id: string;
+  name: string;
+  description: string;
+  type: ItemType;
+  price: number;
+  pointsPrice: number;
+  pointsAward: number;
+  active: boolean;
+  payload: Record<string, string | number | boolean>;
+  sortOrder?: number;
+}
+
+export interface ItemsState {
+  items: ItemDefinition[];
+  owned: string[];
+  equipped: {
+    frame: string | null;
+    title: string | null;
+    theme: string | null;
+  };
+}
+
+export interface RankingEntry {
+  rank: number;
+  userId: string;
+  displayName: string;
+  avatar: string;
+  level: number;
+  levelName: string;
+  score: number;
+  frame: string | null;
+  title: string | null;
+}
+
+export interface RankingResponse {
+  period: RankingPeriod;
+  entries: RankingEntry[];
+  me: RankingEntry | null;
+}
+
+export interface AuthResponse {
+  token: string;
+  user: PublicUser;
+}
+
+export interface RoomSummary {
+  id: string;
+  name: string;
+  smallBlind: number;
+  bigBlind: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  allowRebuy: boolean;
+  isPrivate: boolean;
+  status: 'open' | 'closed';
+  phase: 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
+  playerCount: number;
+  hostId: string;
+  hostName: string;
+  createdAt: number;
+}
+
+export interface CreateRoomRequest {
+  name?: string;
+  smallBlind: number;
+  bigBlind?: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  allowRebuy?: boolean;
+  isPrivate?: boolean;
+  password?: string;
+}
+
+export interface WalletEntry {
+  id: number;
+  delta: number;
+  balanceAfter: number;
+  reason: string;
+  refId: string | null;
+  createdAt: number;
+}
+
+export interface ClientPlayer {
+  id: string;
+  name: string;
+  avatar: string;
+  seatIndex: number;
+  stack: number;
+  currentBet: number;
+  totalContributed: number;
+  folded: boolean;
+  allIn: boolean;
+  connected: boolean;
+  pendingLeave: boolean;
+  holeCards: string[] | null;
+  handLabel: string | null;
+  lastActionLabel: string | null;
+  isDealer: boolean;
+  isSmallBlind: boolean;
+  isBigBlind: boolean;
+  frame: string | null;
+  title: string | null;
+}
+
+export interface ClientAvailableActions {
+  fold: boolean;
+  check: boolean;
+  call: boolean;
+  callAmount: number;
+  raise: boolean;
+  minRaiseTo: number;
+  maxRaiseTo: number;
+}
+
+export interface ClientResult {
+  showdown: Array<{
+    playerId: string;
+    name: string;
+    holeCards: string[];
+    handLabel: string;
+    won: number;
+    folded: boolean;
+  }>;
+  pots: Array<{ amount: number; winners: string[] }>;
+  message: string;
+}
+
+export interface ClientTableState {
+  roomId: string;
+  roomName: string;
+  phase: 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
+  handNumber: number;
+  pot: number;
+  currentBet: number;
+  minRaise: number;
+  smallBlind: number;
+  bigBlind: number;
+  communityCards: string[];
+  currentTurnPlayerId: string | null;
+  turnDeadline: number | null;
+  dealerPlayerId: string | null;
+  smallBlindPlayerId: string | null;
+  bigBlindPlayerId: string | null;
+  maxPlayers: number;
+  startingChips: number;
+  allowRebuy: boolean;
+  turnTimeoutSec: number;
+  autoNextAt: number | null;
+  hostId: string;
+  hostName: string;
+  players: ClientPlayer[];
+  viewer: {
+    playerId: string;
+    holeCards: string[];
+    bestHandLabel: string | null;
+  } | null;
+  yourTurn: boolean;
+  availableActions: ClientAvailableActions | null;
+  result: ClientResult | null;
+  events: Array<{ label: string; at: number; type: string }>;
+  serverNow: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  userId: string;
+  name: string;
+  text: string;
+  at: number;
+}
+
+export interface HandSummary {
+  id: number;
+  roomId: string;
+  roomName: string;
+  handNumber: number;
+  communityCards: string[];
+  netDelta: number;
+  resultMessage: string;
+  playedAt: number;
+}
+
+export interface HandPlayerRecord {
+  userId: string;
+  name: string;
+  holeCards: string[];
+  folded: boolean;
+  startStack: number;
+  endStack: number;
+  delta: number;
+  handLabel: string | null;
+}
+
+export interface HandDetail {
+  id: number;
+  roomId: string;
+  roomName: string;
+  handNumber: number;
+  communityCards: string[];
+  players: HandPlayerRecord[];
+  events: Array<{
+    type: string;
+    street?: string;
+    playerId?: string;
+    playerName?: string;
+    action?: string;
+    amount?: number;
+    cards?: string[];
+    label: string;
+    at: number;
+  }>;
+  pots: Array<{ amount: number; winners: string[] }>;
+  message: string;
+  playedAt: number;
+}
+
+export interface PlayerStats {
+  handsPlayed: number;
+  handsWon: number;
+  netChips: number;
+  biggestWin: number;
+}
+
+export interface AdminOverview {
+  users: number;
+  guests: number;
+  rooms: number;
+  hands: number;
+  onlineSockets: number;
+}
+
+export interface AdminUserRow extends PublicUser {
+  banned: boolean;
+}
+
+export interface ServerToClientEvents {
+  'lobby:rooms': (payload: { rooms: RoomSummary[] }) => void;
+  'table:state': (payload: { state: ClientTableState }) => void;
+  'table:kicked': (payload: { reason: string }) => void;
+  'table:error': (payload: { message: string }) => void;
+  'table:toast': (payload: { message: string; kind: 'info' | 'success' | 'error' }) => void;
+  'chat:message': (payload: ChatMessage) => void;
+}
+
+export interface ClientToServerEvents {
+  'table:join': (
+    payload: { roomId: string; buyIn?: number; password?: string },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ) => void;
+  'table:leave': (payload?: Record<string, never>, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+  'table:start': (payload: { roomId?: string }, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+  'table:action': (
+    payload: { action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number } },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ) => void;
+  'table:rebuy': (payload?: Record<string, never>, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+  'table:chat': (payload: { text: string }, ack?: (res: { ok: boolean; error?: string }) => void) => void;
+}
+
+export interface InterServerEvents {}
+
+export interface SocketData {
+  user?: { id: string; role: Role; name: string };
+  banned?: boolean;
+}

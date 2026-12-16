@@ -1,0 +1,1146 @@
+import { randomUUID } from 'node:crypto';
+import {
+  addPlayerToTable,
+  applyPlayerAction,
+  canStartHand,
+  createTableState,
+  evaluateBestHand,
+  getAvailableActions,
+  removePlayerFromTable,
+  startNewHand,
+  type PlayerAction,
+  type TableConfig,
+  type TableState,
+} from '@poker/engine';
+import type {
+  ChatMessage,
+  ClientPlayer,
+  ClientResult,
+  ClientTableState,
+  RoomSummary,
+} from '@poker/protocol';
+import type { Config } from './config';
+import { withTransaction, type Pool } from './db';
+import { InsufficientFundsError } from './errors';
+import type { AppServer, AppSocket, Hub } from './hub';
+import type { OnlineUser, PointsService } from './points';
+import { generateRoomId, hashPassword, secureRng, verifyPassword } from './security';
+import { applyWalletDelta } from './wallet';
+
+export interface CreateRoomInput {
+  name?: string;
+  smallBlind: number;
+  bigBlind: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  allowRebuy: boolean;
+  isPrivate: boolean;
+  password?: string;
+}
+
+interface SeatMeta {
+  userId: string;
+  avatar: string;
+  buyInTotal: number;
+  frame: string | null;
+  title: string | null;
+}
+
+interface RoomRuntime {
+  id: string;
+  name: string;
+  hostId: string;
+  hostName: string;
+  smallBlind: number;
+  bigBlind: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  allowRebuy: boolean;
+  isPrivate: boolean;
+  passwordHash: string | null;
+  createdAt: number;
+  engine: TableState;
+  seats: Map<string, SeatMeta>;
+  turnTimer: NodeJS.Timeout | null;
+  nextHandTimer: NodeJS.Timeout | null;
+  autoNextAt: number | null;
+  timeoutCounts: Map<string, number>;
+  chatTimes: Map<string, number>;
+  lastPersistedHand: number;
+  closing: boolean;
+}
+
+interface RoomManagerDeps {
+  pool: Pool;
+  io: AppServer;
+  hub: Hub;
+  config: Config;
+  points: PointsService;
+}
+
+function isHandActive(phase: TableState['phase']): boolean {
+  return phase === 'preflop' || phase === 'flop' || phase === 'turn' || phase === 'river';
+}
+
+export class RoomManager {
+  private rooms = new Map<string, RoomRuntime>();
+  private pool: Pool;
+  private io: AppServer;
+  private hub: Hub;
+  private config: Config;
+  private points: PointsService;
+
+  constructor(deps: RoomManagerDeps) {
+    this.pool = deps.pool;
+    this.io = deps.io;
+    this.hub = deps.hub;
+    this.config = deps.config;
+    this.points = deps.points;
+  }
+
+  async init(): Promise<void> {
+    const res = await this.pool.query(
+      `SELECT id, name, host_id, host_name, small_blind, big_blind, starting_chips, max_players,
+              turn_timeout_sec, allow_rebuy, is_private, password_hash, created_at
+         FROM rooms WHERE status = 'open'`,
+    );
+    for (const row of res.rows) {
+      const room = this.buildRuntime({
+        id: row.id,
+        name: row.name,
+        hostId: row.host_id,
+        hostName: row.host_name,
+        smallBlind: row.small_blind,
+        bigBlind: row.big_blind,
+        startingChips: row.starting_chips,
+        maxPlayers: row.max_players,
+        turnTimeoutSec: row.turn_timeout_sec,
+        allowRebuy: row.allow_rebuy,
+        isPrivate: row.is_private,
+        passwordHash: row.password_hash,
+        createdAt: new Date(row.created_at).getTime(),
+      });
+      this.rooms.set(room.id, room);
+    }
+  }
+
+  private buildRuntime(data: {
+    id: string;
+    name: string;
+    hostId: string;
+    hostName: string;
+    smallBlind: number;
+    bigBlind: number;
+    startingChips: number;
+    maxPlayers: number;
+    turnTimeoutSec: number;
+    allowRebuy: boolean;
+    isPrivate: boolean;
+    passwordHash: string | null;
+    createdAt: number;
+  }): RoomRuntime {
+    const config: TableConfig = {
+      roomId: data.id,
+      smallBlind: data.smallBlind,
+      bigBlind: data.bigBlind,
+      startingChips: data.startingChips,
+      maxPlayers: data.maxPlayers,
+      turnTimeoutSec: data.turnTimeoutSec,
+      allowRebuy: data.allowRebuy,
+    };
+    return {
+      ...data,
+      engine: createTableState(config),
+      seats: new Map(),
+      turnTimer: null,
+      nextHandTimer: null,
+      autoNextAt: null,
+      timeoutCounts: new Map(),
+      chatTimes: new Map(),
+      lastPersistedHand: 0,
+      closing: false,
+    };
+  }
+
+  // ---------- Public room info ----------
+
+  getRuntime(roomId: string): RoomRuntime | undefined {
+    return this.rooms.get(roomId);
+  }
+
+  private toSummary(room: RoomRuntime): RoomSummary {
+    return {
+      id: room.id,
+      name: room.name,
+      smallBlind: room.smallBlind,
+      bigBlind: room.bigBlind,
+      startingChips: room.startingChips,
+      maxPlayers: room.maxPlayers,
+      turnTimeoutSec: room.turnTimeoutSec,
+      allowRebuy: room.allowRebuy,
+      isPrivate: room.isPrivate,
+      status: room.closing ? 'closed' : 'open',
+      phase: room.engine.phase,
+      playerCount: room.engine.players.length,
+      hostId: room.hostId,
+      hostName: room.hostName,
+      createdAt: room.createdAt,
+    };
+  }
+
+  listPublicRooms(): RoomSummary[] {
+    return [...this.rooms.values()]
+      .filter((r) => !r.isPrivate && !r.closing)
+      .sort((a, b) => b.createdAt - a.createdAt)
+      .map((r) => this.toSummary(r));
+  }
+
+  listOnlineSeatedUsers(): OnlineUser[] {
+    const out: OnlineUser[] = [];
+    for (const room of this.rooms.values()) {
+      if (room.closing) continue;
+      for (const p of room.engine.players) {
+        if (p.pendingLeave) continue;
+        out.push({ userId: p.id, connected: !!p.connected && this.hub.socketsOf(p.id).length > 0 });
+      }
+    }
+    return out;
+  }
+
+  listAllRooms(): RoomSummary[] {
+    return [...this.rooms.values()].sort((a, b) => b.createdAt - a.createdAt).map((r) => this.toSummary(r));
+  }
+
+  getRoomSummary(roomId: string): RoomSummary | null {
+    const room = this.rooms.get(roomId);
+    return room ? this.toSummary(room) : null;
+  }
+
+  broadcastLobby(): void {
+    this.io.to('lobby').emit('lobby:rooms', { rooms: this.listPublicRooms() });
+  }
+
+  // ---------- REST operations ----------
+
+  async createRoom(
+    host: { id: string; displayName: string },
+    input: CreateRoomInput,
+  ): Promise<RoomSummary> {
+    let id = '';
+    for (let attempt = 0; attempt < 20; attempt++) {
+      const candidate = generateRoomId();
+      if (this.rooms.has(candidate)) continue;
+      const exists = await this.pool.query('SELECT 1 FROM rooms WHERE id = $1', [candidate]);
+      if (exists.rowCount === 0) {
+        id = candidate;
+        break;
+      }
+    }
+    if (!id) throw new Error('无法生成房间号，请重试');
+    const name = input.name?.trim() || `${host.displayName}的牌桌`;
+    const passwordHash = input.isPrivate && input.password ? hashPassword(input.password) : null;
+    const createdAt = Date.now();
+    await this.pool.query(
+      `INSERT INTO rooms (id, name, host_id, host_name, small_blind, big_blind, starting_chips,
+                          max_players, turn_timeout_sec, allow_rebuy, is_private, password_hash, status)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open')`,
+      [
+        id,
+        name,
+        host.id,
+        host.displayName,
+        input.smallBlind,
+        input.bigBlind,
+        input.startingChips,
+        input.maxPlayers,
+        input.turnTimeoutSec,
+        input.allowRebuy,
+        input.isPrivate,
+        passwordHash,
+      ],
+    );
+    const room = this.buildRuntime({
+      id,
+      name,
+      hostId: host.id,
+      hostName: host.displayName,
+      smallBlind: input.smallBlind,
+      bigBlind: input.bigBlind,
+      startingChips: input.startingChips,
+      maxPlayers: input.maxPlayers,
+      turnTimeoutSec: input.turnTimeoutSec,
+      allowRebuy: input.allowRebuy,
+      isPrivate: input.isPrivate,
+      passwordHash,
+      createdAt,
+    });
+    this.rooms.set(id, room);
+    this.broadcastLobby();
+    return this.toSummary(room);
+  }
+
+  private clearRoomTimers(room: RoomRuntime): void {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+    if (room.nextHandTimer) {
+      clearTimeout(room.nextHandTimer);
+      room.nextHandTimer = null;
+    }
+    room.autoNextAt = null;
+  }
+
+  /** Closes a room, refunding every seated player's remaining chips and notifying clients. */
+  async closeRoom(room: RoomRuntime, reason: string): Promise<void> {
+    if (room.closing) return;
+    room.closing = true;
+    this.clearRoomTimers(room);
+    const engine = room.engine;
+    const playerIds = engine.players.map((p) => p.id);
+    for (const p of [...engine.players]) {
+      const amount = p.stack + p.totalContributed;
+      removePlayerFromTable(engine, p.id);
+      room.seats.delete(p.id);
+      if (amount > 0) {
+        try {
+          await applyWalletDelta(this.pool, p.id, amount, 'cash_out', room.id);
+        } catch (err) {
+          console.error(`[room ${room.id}] cash_out on close failed for ${p.id}`, err);
+        }
+      }
+    }
+    for (const userId of playerIds) {
+      this.io.to(`user:${userId}`).emit('table:kicked', { reason });
+      for (const s of this.hub.socketsOf(userId)) {
+        s.leave(`room:${room.id}`);
+      }
+    }
+    this.rooms.delete(room.id);
+    try {
+      await this.pool.query("UPDATE rooms SET status = 'closed' WHERE id = $1", [room.id]);
+    } catch (err) {
+      console.error(`[room ${room.id}] failed to mark room closed in DB`, err);
+    }
+    this.broadcastLobby();
+  }
+
+  shutdown(): void {
+    for (const room of this.rooms.values()) {
+      this.clearRoomTimers(room);
+    }
+  }
+
+  // ---------- Client state ----------
+
+  private buildClientState(room: RoomRuntime, viewerId: string): ClientTableState {
+    const engine = room.engine;
+    const bySeat = new Map(engine.players.map((p) => [p.seatIndex, p]));
+    const dealerPlayerId = engine.dealerSeat !== null ? bySeat.get(engine.dealerSeat)?.id ?? null : null;
+    const viewerPlayer = engine.players.find((p) => p.id === viewerId) ?? null;
+    const result = engine.result;
+    const isRealShowdown = result ? result.showdown.filter((e) => !e.folded).length >= 2 : false;
+
+    const pot =
+      engine.phase === 'showdown' && result
+        ? result.pots.reduce((sum, p) => sum + p.amount, 0)
+        : engine.players.reduce((sum, p) => sum + p.totalContributed, 0);
+
+    const players: ClientPlayer[] = engine.players.map((p) => {
+      let holeCards: string[] | null = null;
+      if (p.id === viewerId) {
+        holeCards = [...p.holeCards];
+      } else if (engine.phase === 'showdown' && result && !p.folded && isRealShowdown) {
+        holeCards = [...p.holeCards];
+      }
+      return {
+        id: p.id,
+        name: p.name,
+        avatar: p.avatar,
+        seatIndex: p.seatIndex,
+        stack: p.stack,
+        currentBet: p.currentBet,
+        totalContributed: p.totalContributed,
+        folded: p.folded,
+        allIn: p.allIn,
+        connected: p.connected,
+        pendingLeave: p.pendingLeave,
+        holeCards,
+        handLabel: engine.phase === 'showdown' && !p.folded ? p.handLabel : null,
+        lastActionLabel: p.lastActionLabel,
+        isDealer: dealerPlayerId === p.id,
+        isSmallBlind: engine.smallBlindPlayerId === p.id,
+        isBigBlind: engine.bigBlindPlayerId === p.id,
+        frame: room.seats.get(p.id)?.frame ?? null,
+        title: room.seats.get(p.id)?.title ?? null,
+      };
+    });
+
+    const yourTurn =
+      !!viewerPlayer && engine.currentTurnPlayerId === viewerId && isHandActive(engine.phase);
+    const availableActions = yourTurn ? getAvailableActions(engine, viewerId) : null;
+
+    let viewer: ClientTableState['viewer'] = null;
+    if (viewerPlayer) {
+      let bestHandLabel: string | null = null;
+      if (
+        !viewerPlayer.folded &&
+        viewerPlayer.holeCards.length === 2 &&
+        engine.communityCards.length >= 3
+      ) {
+        bestHandLabel = evaluateBestHand([...viewerPlayer.holeCards, ...engine.communityCards]).label;
+      }
+      viewer = {
+        playerId: viewerId,
+        holeCards: [...viewerPlayer.holeCards],
+        bestHandLabel,
+      };
+    }
+
+    let clientResult: ClientResult | null = null;
+    if (result) {
+      clientResult = {
+        showdown: result.showdown.map((e) => ({
+          playerId: e.playerId,
+          name: e.name,
+          holeCards:
+            e.playerId === viewerId ? [...e.holeCards] : isRealShowdown && !e.folded ? [...e.holeCards] : [],
+          handLabel: e.handLabel,
+          won: e.won,
+          folded: e.folded,
+        })),
+        pots: result.pots.map((p) => ({ amount: p.amount, winners: [...p.winners] })),
+        message: result.message,
+      };
+    }
+
+    return {
+      roomId: room.id,
+      roomName: room.name,
+      phase: engine.phase,
+      handNumber: engine.handNumber,
+      pot,
+      currentBet: engine.currentBet,
+      minRaise: engine.minRaise,
+      smallBlind: engine.smallBlind,
+      bigBlind: engine.bigBlind,
+      communityCards: [...engine.communityCards],
+      currentTurnPlayerId: engine.currentTurnPlayerId,
+      turnDeadline: engine.turnDeadline,
+      dealerPlayerId,
+      smallBlindPlayerId: engine.smallBlindPlayerId,
+      bigBlindPlayerId: engine.bigBlindPlayerId,
+      maxPlayers: engine.maxPlayers,
+      startingChips: engine.startingChips,
+      allowRebuy: engine.allowRebuy,
+      turnTimeoutSec: engine.turnTimeoutSec,
+      autoNextAt: room.autoNextAt,
+      hostId: room.hostId,
+      hostName: room.hostName,
+      players,
+      viewer,
+      yourTurn,
+      availableActions,
+      result: clientResult,
+      events: engine.handEvents.map((e) => ({ label: e.label, at: e.at, type: e.type })),
+      serverNow: Date.now(),
+    };
+  }
+
+  private broadcastState(room: RoomRuntime): void {
+    if (room.closing) return;
+    const channel = `room:${room.id}`;
+    const socketIds = this.io.sockets.adapter.rooms.get(channel);
+    if (!socketIds) return;
+    for (const sid of socketIds) {
+      const socket = this.io.sockets.sockets.get(sid);
+      const userId = socket?.data.user?.id;
+      if (!socket || !userId) continue;
+      socket.emit('table:state', { state: this.buildClientState(room, userId) });
+    }
+  }
+
+  private findRoomByUser(userId: string): RoomRuntime | null {
+    for (const room of this.rooms.values()) {
+      if (room.seats.has(userId)) return room;
+    }
+    return null;
+  }
+
+  // ---------- Timers ----------
+
+  private setTurnTimer(room: RoomRuntime): void {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+    const deadline = room.engine.turnDeadline;
+    if (!deadline || !room.engine.currentTurnPlayerId) return;
+    const delay = Math.max(0, deadline - Date.now()) + 15;
+    const timer = setTimeout(() => {
+      void this.onTurnTimeout(room.id);
+    }, delay);
+    timer.unref?.();
+    room.turnTimer = timer;
+  }
+
+  private clearTurnTimer(room: RoomRuntime): void {
+    if (room.turnTimer) {
+      clearTimeout(room.turnTimer);
+      room.turnTimer = null;
+    }
+  }
+
+  private scheduleNextHand(room: RoomRuntime, delayMs: number): void {
+    if (room.nextHandTimer || room.closing) return;
+    if (!canStartHand(room.engine)) return;
+    room.autoNextAt = Date.now() + delayMs;
+    const timer = setTimeout(() => {
+      room.nextHandTimer = null;
+      if (!this.rooms.has(room.id) || room.closing) return;
+      room.autoNextAt = null;
+      void this.beginHand(room);
+    }, delayMs);
+    timer.unref?.();
+    room.nextHandTimer = timer;
+  }
+
+  private cancelNextHand(room: RoomRuntime): void {
+    if (room.nextHandTimer) {
+      clearTimeout(room.nextHandTimer);
+      room.nextHandTimer = null;
+    }
+    room.autoNextAt = null;
+  }
+
+  private ensureScheduled(room: RoomRuntime, delayMs = 2000): void {
+    if (room.nextHandTimer || room.closing) return;
+    if (room.engine.phase !== 'waiting' && room.engine.phase !== 'showdown') return;
+    if (!canStartHand(room.engine)) return;
+    this.scheduleNextHand(room, delayMs);
+  }
+
+  private async beginHand(room: RoomRuntime): Promise<{ ok: boolean; error?: string }> {
+    if (room.closing || !this.rooms.has(room.id)) return { ok: false, error: '房间已关闭' };
+    if (this.isRoomBusy(room)) return { ok: false, error: '牌局进行中' };
+    if (!canStartHand(room.engine)) return { ok: false, error: '至少需要 2 名有筹码的玩家' };
+    this.cancelNextHand(room);
+    const now = Date.now();
+    const res = startNewHand(room.engine, secureRng(), now);
+    if (!res.ok) {
+      this.ensureScheduled(room, 1500);
+      this.broadcastState(room);
+      return { ok: false, error: res.error ?? '无法开始牌局' };
+    }
+    if (room.engine.phase === 'showdown' && room.engine.result) {
+      await this.finalizeHand(room);
+      this.broadcastState(room);
+      this.broadcastLobby();
+      return { ok: true };
+    }
+    this.broadcastState(room);
+    this.setTurnTimer(room);
+    return { ok: true };
+  }
+
+  private isRoomBusy(room: RoomRuntime): boolean {
+    return isHandActive(room.engine.phase) || room.closing;
+  }
+
+  private async onTurnTimeout(roomId: string): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (!room || room.closing) return;
+    const engine = room.engine;
+    const pid = engine.currentTurnPlayerId;
+    if (!pid || !engine.turnDeadline) return;
+    if (Date.now() + 5 < engine.turnDeadline) {
+      this.setTurnTimer(room);
+      return;
+    }
+    const available = getAvailableActions(engine, pid);
+    if (!available) return;
+    const player = engine.players.find((p) => p.id === pid);
+    if (!player) return;
+    const now = Date.now();
+    const action: PlayerAction = available.check ? { type: 'check' } : { type: 'fold' };
+    const res = applyPlayerAction(engine, pid, action, now);
+    if (!res.ok) {
+      console.error(`[room ${roomId}] auto action failed: ${res.error}`);
+      return;
+    }
+    this.io.to(`room:${room.id}`).emit('table:toast', {
+      message: `${player.name} 行动超时，自动${available.check ? '过牌' : '弃牌'}`,
+      kind: 'info',
+    });
+    const count = (room.timeoutCounts.get(pid) ?? 0) + 1;
+    room.timeoutCounts.set(pid, count);
+    if (count >= this.config.afkTimeoutLimit) {
+      room.timeoutCounts.delete(pid);
+      // Notify the client explicitly and mark pending; afterEngineChange will persist the
+      // hand and cash the player out once the hand is over (or auto-fold them if still active).
+      this.io.to(`user:${pid}`).emit('table:kicked', {
+        reason: `连续 ${this.config.afkTimeoutLimit} 次超时未行动，已自动离座`,
+      });
+      for (const s of this.hub.socketsOf(pid)) {
+        s.leave(`room:${room.id}`);
+      }
+      player.pendingLeave = true;
+      player.connected = false;
+    }
+    await this.afterEngineChange(room);
+  }
+
+  private autoFoldPending(room: RoomRuntime): void {
+    const engine = room.engine;
+    let guard = 0;
+    while (guard++ < 20) {
+      const pid = engine.currentTurnPlayerId;
+      if (!pid) break;
+      const p = engine.players.find((x) => x.id === pid);
+      if (!p || !p.pendingLeave) break;
+      const res = applyPlayerAction(engine, pid, { type: 'fold' }, Date.now());
+      if (!res.ok) break;
+    }
+  }
+
+  private async afterEngineChange(room: RoomRuntime): Promise<void> {
+    if (room.closing) return;
+    const engine = room.engine;
+    this.autoFoldPending(room);
+    if (engine.phase === 'showdown' && engine.result) {
+      this.clearTurnTimer(room);
+      await this.finalizeHand(room);
+      this.broadcastState(room);
+      this.broadcastLobby();
+      return;
+    }
+    this.broadcastState(room);
+    this.setTurnTimer(room);
+  }
+
+  // ---------- Hand finalization & settlement ----------
+
+  private async finalizeHand(room: RoomRuntime): Promise<void> {
+    const engine = room.engine;
+    if (!engine.result) return;
+    if (room.lastPersistedHand === engine.handNumber) return;
+    room.lastPersistedHand = engine.handNumber;
+    const result = engine.result;
+    const handNumber = engine.handNumber;
+
+    const participants = engine.players.filter((p) => engine.handStartStacks[p.id] !== undefined);
+    const playerRecords = participants.map((p) => {
+      const startStack = engine.handStartStacks[p.id] ?? p.stack;
+      return {
+        userId: p.id,
+        name: p.name,
+        holeCards: [...p.holeCards],
+        folded: p.folded,
+        startStack,
+        endStack: p.stack,
+        delta: result.playerDeltas[p.id] ?? p.stack - startStack,
+        handLabel: p.handLabel,
+      };
+    });
+
+    try {
+      await withTransaction(this.pool, async (client) => {
+        const inserted = await client.query<{ id: string }>(
+          `INSERT INTO hands (room_id, room_name, hand_number, community_cards, players, events, pots, message)
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id`,
+          [
+            room.id,
+            room.name,
+            handNumber,
+            JSON.stringify(engine.communityCards),
+            JSON.stringify(playerRecords),
+            JSON.stringify(engine.handEvents),
+            JSON.stringify(result.pots),
+            result.message,
+          ],
+        );
+        const handId = inserted.rows[0].id;
+        for (const rec of playerRecords) {
+          await client.query(
+            'INSERT INTO hand_participants (hand_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING',
+            [handId, rec.userId],
+          );
+          await client.query(
+            `INSERT INTO user_stats (user_id, hands_played, hands_won, net_chips, biggest_win)
+             VALUES ($1, 1, $2::int, $3::bigint, GREATEST($3::bigint, 0))
+             ON CONFLICT (user_id) DO UPDATE SET
+               hands_played = user_stats.hands_played + 1,
+               hands_won = user_stats.hands_won + EXCLUDED.hands_won,
+               net_chips = user_stats.net_chips + EXCLUDED.net_chips,
+               biggest_win = GREATEST(user_stats.biggest_win, EXCLUDED.biggest_win)`,
+            [rec.userId, rec.delta > 0 ? 1 : 0, rec.delta],
+          );
+          await this.points.awardHandResultTx(client, {
+            handId: String(handId),
+            userId: rec.userId,
+            deltaChips: rec.delta,
+          });
+        }
+      });
+    } catch (err) {
+      console.error(`[room ${room.id}] failed to persist hand #${handNumber}`, err);
+    }
+
+    // Remove players who asked to leave (or were kicked) during the hand.
+    for (const p of [...engine.players]) {
+      if (p.pendingLeave) {
+        await this.cashOutAndRemoveSeated(room, p.id);
+        this.io.to(`room:${room.id}`).emit('table:toast', {
+          message: `${p.name} 已离桌`,
+          kind: 'info',
+        });
+      }
+    }
+    this.broadcastLobby();
+
+    if (canStartHand(engine)) {
+      this.scheduleNextHand(room, this.config.autoNextHandMs);
+    } else {
+      this.cancelNextHand(room);
+    }
+  }
+
+  private async cashOutAndRemoveSeated(room: RoomRuntime, userId: string): Promise<void> {
+    const engine = room.engine;
+    const p = engine.players.find((x) => x.id === userId);
+    if (!p) {
+      room.seats.delete(userId);
+      return;
+    }
+    const amount = p.stack + p.totalContributed;
+    removePlayerFromTable(engine, userId);
+    room.seats.delete(userId);
+    room.timeoutCounts.delete(userId);
+    if (amount > 0) {
+      try {
+        await applyWalletDelta(this.pool, userId, amount, 'cash_out', room.id);
+      } catch (err) {
+        console.error(`[room ${room.id}] cash_out failed for ${userId}`, err);
+      }
+    }
+  }
+
+  private afterRemoval(room: RoomRuntime): void {
+    if (room.closing) return;
+    if (!canStartHand(room.engine)) {
+      this.cancelNextHand(room);
+    } else if (room.engine.phase === 'waiting' || room.engine.phase === 'showdown') {
+      this.ensureScheduled(room, 2000);
+    }
+    this.broadcastState(room);
+    this.broadcastLobby();
+  }
+
+  /**
+   * Removes a user from a room (used for leave, AFK kick, ban, etc.) and notifies
+   * their clients with an explicit `table:kicked` so the UI always leaves the table.
+   */
+  private async forceRemoveUserFromRoom(room: RoomRuntime, userId: string, reason: string): Promise<void> {
+    const engine = room.engine;
+    this.io.to(`user:${userId}`).emit('table:kicked', { reason });
+    for (const s of this.hub.socketsOf(userId)) {
+      s.leave(`room:${room.id}`);
+    }
+    const p = engine.players.find((x) => x.id === userId);
+    if (!p) {
+      room.seats.delete(userId);
+      this.broadcastState(room);
+      return;
+    }
+    p.pendingLeave = true;
+    p.connected = false;
+    if (isHandActive(engine.phase)) {
+      this.autoFoldPending(room);
+      await this.afterEngineChange(room);
+    } else {
+      await this.cashOutAndRemoveSeated(room, userId);
+      this.afterRemoval(room);
+    }
+  }
+
+  async handleUserBanned(userId: string): Promise<void> {
+    const room = this.findRoomByUser(userId);
+    if (room) {
+      await this.forceRemoveUserFromRoom(room, userId, '账号已被封禁');
+    }
+    this.hub.disconnectUser(userId);
+  }
+
+  // ---------- Socket handlers ----------
+
+  handleSocket(socket: AppSocket): void {
+    socket.on('table:join', (payload, ack) => {
+      void this.handleJoin(socket, payload ?? ({} as never), ack).catch((err) => {
+        console.error('[table:join] error', err);
+        this.fail(socket, ack, '入座失败，请稍后重试');
+      });
+    });
+    socket.on('table:leave', (_payload, ack) => {
+      void this.handleLeave(socket, ack).catch((err) => {
+        console.error('[table:leave] error', err);
+        this.fail(socket, ack, '离桌失败，请稍后重试');
+      });
+    });
+    socket.on('table:start', (payload, ack) => {
+      void this.handleStart(socket, payload ?? ({} as never), ack).catch((err) => {
+        console.error('[table:start] error', err);
+        this.fail(socket, ack, '开始牌局失败，请稍后重试');
+      });
+    });
+    socket.on('table:action', (payload, ack) => {
+      void this.handleAction(socket, payload, ack).catch((err) => {
+        console.error('[table:action] error', err);
+        this.fail(socket, ack, '操作失败，请稍后重试');
+      });
+    });
+    socket.on('table:rebuy', (_payload, ack) => {
+      void this.handleRebuy(socket, ack).catch((err) => {
+        console.error('[table:rebuy] error', err);
+        this.fail(socket, ack, '补码失败，请稍后重试');
+      });
+    });
+    socket.on('table:chat', (payload, ack) => {
+      try {
+        this.handleChat(socket, payload ?? { text: '' }, ack);
+      } catch (err) {
+        console.error('[table:chat] error', err);
+        this.fail(socket, ack, '发送消息失败');
+      }
+    });
+  }
+
+  private fail(socket: AppSocket, ack: ((res: { ok: boolean; error?: string }) => void) | undefined, message: string): void {
+    if (typeof ack === 'function') ack({ ok: false, error: message });
+    socket.emit('table:error', { message });
+  }
+
+  private leaveAllRoomChannels(socket: AppSocket): void {
+    for (const channel of socket.rooms) {
+      if (channel.startsWith('room:')) socket.leave(channel);
+    }
+  }
+
+  updateUserEquipment(userId: string, equipped: { frame: string | null; title: string | null }): void {
+    const room = this.findRoomByUser(userId);
+    if (!room) return;
+    const meta = room.seats.get(userId);
+    if (!meta) return;
+    meta.frame = equipped.frame;
+    meta.title = equipped.title;
+    this.broadcastState(room);
+  }
+
+  updateUserProfile(userId: string, profile: { displayName?: string; avatar?: string }): void {
+    const room = this.findRoomByUser(userId);
+    if (!room) return;
+    const p = room.engine.players.find((x) => x.id === userId);
+    if (p) {
+      if (profile.displayName) p.name = profile.displayName;
+      if (profile.avatar) p.avatar = profile.avatar;
+    }
+    const meta = room.seats.get(userId);
+    if (meta && profile.avatar) meta.avatar = profile.avatar;
+    this.broadcastState(room);
+  }
+
+  private ok(ack: ((res: { ok: boolean; error?: string }) => void) | undefined): void {
+    if (typeof ack === 'function') ack({ ok: true });
+  }
+
+  onSocketDisconnect(socket: AppSocket): void {
+    const userId = socket.data.user?.id;
+    if (!userId) return;
+    if (this.hub.socketsOf(userId).length > 0) return;
+    const room = this.findRoomByUser(userId);
+    if (!room) return;
+    const p = room.engine.players.find((x) => x.id === userId);
+    if (p && p.connected) {
+      p.connected = false;
+      this.broadcastState(room);
+    }
+  }
+
+  private async handleJoin(
+    socket: AppSocket,
+    payload: { roomId?: string; buyIn?: number; password?: string },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): Promise<void> {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const roomId = typeof payload.roomId === 'string' ? payload.roomId.trim().toUpperCase() : '';
+    if (!roomId) return this.fail(socket, ack, '缺少房间号');
+    const room = this.rooms.get(roomId);
+    if (!room || room.closing) return this.fail(socket, ack, '房间不存在或已关闭');
+
+    const existing = room.engine.players.find((p) => p.id === user.id);
+    if (existing || room.seats.has(user.id)) {
+      if (existing?.pendingLeave) {
+        return this.fail(socket, ack, '正在离桌结算中，请稍后再试');
+      }
+      if (existing) {
+        existing.connected = true;
+        socket.join(`room:${room.id}`);
+        this.broadcastState(room);
+        this.ok(ack);
+        return;
+      }
+      room.seats.delete(user.id);
+    }
+
+    if (this.findRoomByUser(user.id)) {
+      return this.fail(socket, ack, '请先离开当前牌桌');
+    }
+    if (room.engine.players.length >= room.maxPlayers) {
+      return this.fail(socket, ack, '牌桌已满');
+    }
+    if (room.isPrivate && room.passwordHash && user.id !== room.hostId) {
+      if (!payload.password || !verifyPassword(payload.password, room.passwordHash)) {
+        return this.fail(socket, ack, '房间密码错误');
+      }
+    }
+
+    const buyIn = payload.buyIn === undefined ? room.startingChips : Number(payload.buyIn);
+    if (!Number.isInteger(buyIn) || buyIn < room.bigBlind || buyIn > room.startingChips) {
+      return this.fail(socket, ack, `带入筹码需为 ${room.bigBlind} 至 ${room.startingChips} 的整数`);
+    }
+
+    let avatar = 'spade';
+    let frame: string | null = null;
+    let title: string | null = null;
+    try {
+      const userRes = await this.pool.query<{
+        avatar: string;
+        equipped_frame: string | null;
+        equipped_title: string | null;
+      }>('SELECT avatar, equipped_frame, equipped_title FROM users WHERE id = $1', [user.id]);
+      avatar = userRes.rows[0]?.avatar ?? 'spade';
+      frame = userRes.rows[0]?.equipped_frame ?? null;
+      title = userRes.rows[0]?.equipped_title ?? null;
+    } catch {
+      // use default avatar
+    }
+
+    try {
+      await applyWalletDelta(this.pool, user.id, -buyIn, 'buy_in', room.id);
+    } catch (err) {
+      if (err instanceof InsufficientFundsError) {
+        return this.fail(socket, ack, '筹码余额不足，无法买入');
+      }
+      console.error('[table:join] wallet deduct failed', err);
+      return this.fail(socket, ack, '扣款失败，请稍后重试');
+    }
+
+    try {
+      addPlayerToTable(room.engine, {
+        id: user.id,
+        name: user.name,
+        avatar,
+        stack: buyIn,
+      });
+    } catch (err) {
+      try {
+        await applyWalletDelta(this.pool, user.id, buyIn, 'refund', room.id);
+      } catch (refundErr) {
+        console.error('[table:join] refund failed after seat error', refundErr);
+      }
+      return this.fail(socket, ack, err instanceof Error ? err.message : '入座失败');
+    }
+
+    room.seats.set(user.id, { userId: user.id, avatar, buyInTotal: buyIn, frame, title });
+    socket.join(`room:${room.id}`);
+    this.io.to(`room:${room.id}`).emit('table:toast', {
+      message: `${user.name} 入座，带入 ${buyIn} 筹码`,
+      kind: 'success',
+    });
+    this.broadcastLobby();
+    this.ensureScheduled(room, 1500);
+    this.broadcastState(room);
+    this.ok(ack);
+  }
+
+  private async handleLeave(
+    socket: AppSocket,
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): Promise<void> {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const room = this.findRoomByUser(user.id);
+    if (!room) {
+      this.leaveAllRoomChannels(socket);
+      this.ok(ack);
+      return;
+    }
+    const p = room.engine.players.find((x) => x.id === user.id);
+    if (!p) {
+      room.seats.delete(user.id);
+      await socket.leave(`room:${room.id}`);
+      this.ok(ack);
+      return;
+    }
+    if (p.pendingLeave) {
+      await socket.leave(`room:${room.id}`);
+      this.ok(ack);
+      return;
+    }
+    if (isHandActive(room.engine.phase)) {
+      p.pendingLeave = true;
+      p.connected = false;
+      await socket.leave(`room:${room.id}`);
+      this.io.to(`room:${room.id}`).emit('table:toast', {
+        message: `${p.name} 申请离桌，本手结束后离开`,
+        kind: 'info',
+      });
+      this.autoFoldPending(room);
+      await this.afterEngineChange(room);
+      this.ok(ack);
+      return;
+    }
+    // waiting or showdown: leave immediately
+    await socket.leave(`room:${room.id}`);
+    await this.cashOutAndRemoveSeated(room, user.id);
+    this.io.to(`room:${room.id}`).emit('table:toast', {
+      message: `${p.name} 已离桌`,
+      kind: 'info',
+    });
+    this.afterRemoval(room);
+    this.ok(ack);
+  }
+
+  private async handleStart(
+    socket: AppSocket,
+    payload: { roomId?: string },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): Promise<void> {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const room = this.findRoomByUser(user.id);
+    if (!room) return this.fail(socket, ack, '请先入座');
+    if (payload.roomId && payload.roomId.toUpperCase() !== room.id) {
+      return this.fail(socket, ack, '房间号不匹配');
+    }
+    if (isHandActive(room.engine.phase)) {
+      return this.fail(socket, ack, '牌局进行中');
+    }
+    if (!canStartHand(room.engine)) {
+      return this.fail(socket, ack, '至少需要 2 名有筹码的玩家');
+    }
+    const res = await this.beginHand(room);
+    if (!res.ok) return this.fail(socket, ack, res.error ?? '无法开始牌局');
+    this.ok(ack);
+  }
+
+  private async handleAction(
+    socket: AppSocket,
+    payload: { action?: { type?: string; to?: number } },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): Promise<void> {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const room = this.findRoomByUser(user.id);
+    if (!room) return this.fail(socket, ack, '你不在牌桌中');
+    const p = room.engine.players.find((x) => x.id === user.id);
+    if (!p) return this.fail(socket, ack, '你不在牌桌中');
+    if (p.pendingLeave) return this.fail(socket, ack, '你已申请离桌');
+    const action = payload?.action;
+    if (!action || typeof action.type !== 'string') return this.fail(socket, ack, '无效操作');
+    if (!['fold', 'check', 'call', 'raise'].includes(action.type)) {
+      return this.fail(socket, ack, '未知操作');
+    }
+    if (room.engine.currentTurnPlayerId !== user.id) {
+      return this.fail(socket, ack, '还没轮到你行动');
+    }
+    let engineAction: PlayerAction;
+    if (action.type === 'raise') {
+      if (typeof action.to !== 'number' || !Number.isFinite(action.to)) {
+        return this.fail(socket, ack, '加注金额无效');
+      }
+      const available = getAvailableActions(room.engine, user.id);
+      if (!available) return this.fail(socket, ack, '当前无法行动');
+      const to = Math.min(Math.floor(action.to), available.maxRaiseTo);
+      engineAction = { type: 'raise', to };
+    } else {
+      engineAction = { type: action.type as 'fold' | 'check' | 'call' };
+    }
+    const res = applyPlayerAction(room.engine, user.id, engineAction, Date.now());
+    if (!res.ok) return this.fail(socket, ack, res.error ?? '操作失败');
+    room.timeoutCounts.delete(user.id);
+    await this.afterEngineChange(room);
+    this.ok(ack);
+  }
+
+  private async handleRebuy(
+    socket: AppSocket,
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): Promise<void> {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const room = this.findRoomByUser(user.id);
+    if (!room) return this.fail(socket, ack, '你不在牌桌中');
+    const p = room.engine.players.find((x) => x.id === user.id);
+    if (!p) return this.fail(socket, ack, '你不在牌桌中');
+    if (!room.allowRebuy) return this.fail(socket, ack, '本桌不允许补码');
+    if (isHandActive(room.engine.phase)) {
+      return this.fail(socket, ack, '牌局进行中无法补码，请在本手结束后补码');
+    }
+    if (p.stack >= room.startingChips) {
+      return this.fail(socket, ack, '当前筹码已足够，无需补码');
+    }
+    const need = room.startingChips - p.stack;
+    try {
+      await applyWalletDelta(this.pool, user.id, -need, 'rebuy', room.id);
+    } catch (err) {
+      if (err instanceof InsufficientFundsError) {
+        return this.fail(socket, ack, `筹码余额不足，补码需要 ${need}`);
+      }
+      console.error('[table:rebuy] wallet deduct failed', err);
+      return this.fail(socket, ack, '扣款失败，请稍后重试');
+    }
+    p.stack += need;
+    p.allIn = false;
+    const meta = room.seats.get(user.id);
+    if (meta) meta.buyInTotal += need;
+    this.io.to(`room:${room.id}`).emit('table:toast', {
+      message: `${p.name} 补码 ${need} 筹码`,
+      kind: 'success',
+    });
+    this.ensureScheduled(room, 1500);
+    this.broadcastState(room);
+    this.ok(ack);
+  }
+
+  private handleChat(
+    socket: AppSocket,
+    payload: { text?: string },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): void {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const room = this.findRoomByUser(user.id);
+    if (!room) return this.fail(socket, ack, '你不在牌桌中');
+    const text = typeof payload.text === 'string' ? payload.text.trim() : '';
+    if (!text) return this.fail(socket, ack, '消息不能为空');
+    if (text.length > 120) return this.fail(socket, ack, '消息不能超过 120 字');
+    const now = Date.now();
+    const last = room.chatTimes.get(user.id) ?? 0;
+    if (now - last < this.config.chatMinIntervalMs) {
+      return this.fail(socket, ack, '发送太快了，请稍后再试');
+    }
+    room.chatTimes.set(user.id, now);
+    const msg: ChatMessage = {
+      id: randomUUID(),
+      userId: user.id,
+      name: user.name,
+      text,
+      at: now,
+    };
+    this.io.to(`room:${room.id}`).emit('chat:message', msg);
+    this.ok(ack);
+  }
+}

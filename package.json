@@ -1,0 +1,25 @@
+{
+  "name": "poker-hall",
+  "private": true,
+  "version": "1.0.0",
+  "workspaces": [
+    "front",
+    "back",
+    "back/packages/*"
+  ],
+  "scripts": {
+    "dev:server": "npm run dev -w @poker/server",
+    "dev:web": "npm run dev -w @poker/web",
+    "build": "npm run build -w @poker/web && npm run build -w @poker/server",
+    "migrate": "npm run migrate -w @poker/server",
+    "test": "vitest run",
+    "test:engine": "vitest run back/packages/engine",
+    "test:server": "vitest run back/src",
+    "typecheck": "npm run typecheck -w @poker/web && npm run typecheck -w @poker/server"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.3",
+    "typescript": "^5.9.2",
+    "vitest": "^3.2.4"
+  }
+}
