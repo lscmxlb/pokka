@@ -19,7 +19,7 @@ let baseUrl: string;
 
 async function resetDb(): Promise<void> {
   await pool.query(
-    'TRUNCATE points_ledger, online_daily, user_items, hand_participants, hands, wallet_ledger, otp_codes, user_stats, rooms, room_bookings, club_members, clubs, login_devices, reports, activities, users RESTART IDENTITY CASCADE',
+    'TRUNCATE tournament_entries, tournaments, points_ledger, online_daily, user_items, hand_participants, hands, wallet_ledger, otp_codes, user_stats, rooms, room_bookings, club_members, clubs, login_devices, reports, activities, users RESTART IDENTITY CASCADE',
   );
   const redis = new Redis('redis://127.0.0.1:56379');
   const keys = await redis.keys('otp:rl:*');

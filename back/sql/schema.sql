@@ -243,3 +243,49 @@ CREATE TABLE IF NOT EXISTS activities (
   end_at TIMESTAMPTZ,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- ============ P2 (v1.4): Tournaments & collusion risk ============
+
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS kind TEXT NOT NULL DEFAULT 'cash';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS tournament_id TEXT;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_kind_check') THEN
+    ALTER TABLE rooms ADD CONSTRAINT rooms_kind_check CHECK (kind IN ('cash', 'tournament'));
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS tournaments (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('sng', 'mtt')),
+  status TEXT NOT NULL DEFAULT 'registering' CHECK (status IN ('registering', 'running', 'finished', 'cancelled')),
+  buy_in INTEGER NOT NULL DEFAULT 0 CHECK (buy_in >= 0),
+  starting_chips INTEGER NOT NULL CHECK (starting_chips > 0),
+  max_players INTEGER NOT NULL CHECK (max_players BETWEEN 2 AND 10),
+  turn_timeout_sec INTEGER NOT NULL CHECK (turn_timeout_sec BETWEEN 5 AND 180),
+  blind_levels JSONB NOT NULL,
+  blind_level_sec INTEGER NOT NULL CHECK (blind_level_sec >= 1),
+  prize_percentages JSONB NOT NULL DEFAULT '[50,30,20]'::jsonb,
+  start_at TIMESTAMPTZ,
+  room_id TEXT,
+  created_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  prize_pool BIGINT NOT NULL DEFAULT 0,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  started_at TIMESTAMPTZ,
+  finished_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_tournaments_status ON tournaments (status, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS tournament_entries (
+  tournament_id TEXT NOT NULL REFERENCES tournaments(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  status TEXT NOT NULL DEFAULT 'registered' CHECK (status IN ('registered', 'active', 'eliminated', 'finished', 'refunded')),
+  rank INTEGER,
+  prize BIGINT NOT NULL DEFAULT 0,
+  registered_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  eliminated_at TIMESTAMPTZ,
+  PRIMARY KEY (tournament_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_tournament_entries_user ON tournament_entries (user_id, registered_at DESC);

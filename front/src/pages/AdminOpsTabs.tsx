@@ -6,9 +6,14 @@ import type {
   ReportItem,
   ReportStatus,
   ReportTargetType,
+  RiskCollusionRow,
   RiskSameTableRow,
   RiskWinRateRow,
   RoomBooking,
+  TournamentDetail,
+  TournamentStatus,
+  TournamentSummary,
+  TournamentType,
 } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import { formatChips, formatDateTime, formatSigned } from '../lib/format';
@@ -637,6 +642,506 @@ export function AdminActivitiesTab() {
   );
 }
 
+const TOURNAMENT_STATUS_LABEL: Record<TournamentStatus, string> = {
+  registering: '报名中',
+  running: '进行中',
+  finished: '已结束',
+  cancelled: '已取消',
+};
+
+const TOURNAMENT_TYPE_LABEL: Record<TournamentType, string> = {
+  sng: 'SNG 坐满即开',
+  mtt: 'MTT 定时开赛',
+};
+
+const TOURNAMENT_ENTRY_STATUS_LABEL: Record<TournamentDetail['entries'][number]['status'], string> = {
+  registered: '已报名',
+  active: '参赛中',
+  eliminated: '已淘汰',
+  finished: '已完赛',
+  refunded: '已退款',
+};
+
+export function AdminTournamentsTab() {
+  const [list, setList] = useState<TournamentSummary[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [detail, setDetail] = useState<TournamentDetail | null>(null);
+  const [name, setName] = useState('');
+  const [type, setType] = useState<TournamentType>('sng');
+  const [buyIn, setBuyIn] = useState(100);
+  const [startingChips, setStartingChips] = useState(3000);
+  const [maxPlayers, setMaxPlayers] = useState(6);
+  const [turnTimeoutSec, setTurnTimeoutSec] = useState(30);
+  const [blindLevelSec, setBlindLevelSec] = useState(300);
+  const [blindLevelsText, setBlindLevelsText] = useState('10/20,20/40,40/80,80/160');
+  const [prizeText, setPrizeText] = useState('50,30,20');
+  const [startAtLocal, setStartAtLocal] = useState(() => toLocalInput(Date.now() + 30 * 60 * 1000));
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await api<{ tournaments: TournamentSummary[] }>('/admin/tournaments');
+      setList(res.tournaments);
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const parseLevels = () =>
+    blindLevelsText
+      .split(/[,，\n]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .map((pair, i) => {
+        const [sb, bb] = pair.split('/').map((v) => Number(v.trim()));
+        return { level: i + 1, smallBlind: sb, bigBlind: bb };
+      });
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const levels = parseLevels();
+    if (levels.some((l) => !Number.isInteger(l.smallBlind) || !Number.isInteger(l.bigBlind))) {
+      pushToast('盲注结构格式应为 小盲/大盲，用逗号分隔，例如 10/20,20/40', 'error');
+      return;
+    }
+    const pcts = prizeText
+      .split(/[,，\s]+/)
+      .map((s) => Number(s.trim()))
+      .filter((n) => Number.isFinite(n));
+    let startAt: number | null = null;
+    if (type === 'mtt') {
+      const ms = new Date(startAtLocal).getTime();
+      if (!Number.isFinite(ms)) {
+        pushToast('请填写有效的 MTT 开赛时间', 'error');
+        return;
+      }
+      startAt = ms;
+    }
+    setSubmitting(true);
+    try {
+      await api('/admin/tournaments', {
+        method: 'POST',
+        body: {
+          name: name.trim(),
+          type,
+          buyIn,
+          startingChips,
+          maxPlayers,
+          turnTimeoutSec,
+          blindLevelSec,
+          blindLevels: levels,
+          prizePercentages: pcts.length > 0 ? pcts : undefined,
+          startAt,
+        },
+      });
+      pushToast('锦标赛已创建', 'success');
+      setName('');
+      await load();
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const start = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api(`/admin/tournaments/${id}/start`, { method: 'POST' });
+      pushToast('锦标赛已开赛，参赛玩家已自动入座', 'success');
+      await load();
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const cancel = async (id: string) => {
+    setBusyId(id);
+    try {
+      await api(`/admin/tournaments/${id}/cancel`, { method: 'POST' });
+      pushToast('锦标赛已取消，所有报名费已退回', 'success');
+      await load();
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const openDetail = async (id: string) => {
+    try {
+      const res = await api<{ tournament: TournamentDetail }>(`/admin/tournaments/${id}`);
+      setDetail(res.tournament);
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <form onSubmit={submit} className="panel space-y-4 p-5">
+        <div>
+          <h2 className="text-base font-semibold text-[var(--text-0)]">创建锦标赛</h2>
+          <p className="mt-1 text-xs leading-5 text-[var(--text-2)]">
+            仅使用虚拟筹码报名与结算奖励。SNG（坐满即开）：报名满 maxPlayers 后自动开赛；MTT（定时开赛）：到达 startAt 时若至少 2 人报名则自动开赛，否则自动取消并全额退款。
+          </p>
+        </div>
+        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="tour-name">
+              赛事名称
+            </label>
+            <input
+              id="tour-name"
+              className="input"
+              maxLength={30}
+              placeholder="如：周末欢乐赛"
+              value={name}
+              onChange={(e) => setName(e.target.value)}
+              required
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-type">
+              赛制
+            </label>
+            <select
+              id="tour-type"
+              className="input"
+              value={type}
+              onChange={(e) => setType(e.target.value as TournamentType)}
+            >
+              <option value="sng">SNG 坐满即开</option>
+              <option value="mtt">MTT 定时开赛</option>
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-buyin">
+              报名费（虚拟筹码）
+            </label>
+            <input
+              id="tour-buyin"
+              type="number"
+              min={0}
+              max={1000000}
+              className="input"
+              value={buyIn}
+              onChange={(e) => setBuyIn(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-chips">
+              初始筹码
+            </label>
+            <input
+              id="tour-chips"
+              type="number"
+              min={100}
+              max={1000000}
+              className="input"
+              value={startingChips}
+              onChange={(e) => setStartingChips(Math.max(0, Math.floor(Number(e.target.value) || 0)))}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-max">
+              最大人数（2-10）
+            </label>
+            <input
+              id="tour-max"
+              type="number"
+              min={2}
+              max={10}
+              className="input"
+              value={maxPlayers}
+              onChange={(e) => setMaxPlayers(Math.floor(Number(e.target.value) || 2))}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-timeout">
+              行动超时（秒）
+            </label>
+            <input
+              id="tour-timeout"
+              type="number"
+              min={5}
+              max={180}
+              className="input"
+              value={turnTimeoutSec}
+              onChange={(e) => setTurnTimeoutSec(Math.floor(Number(e.target.value) || 30))}
+            />
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-levelsec">
+              盲注升级间隔（秒）
+            </label>
+            <input
+              id="tour-levelsec"
+              type="number"
+              min={1}
+              max={3600}
+              className="input"
+              value={blindLevelSec}
+              onChange={(e) => setBlindLevelSec(Math.max(1, Math.floor(Number(e.target.value) || 300)))}
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="label" htmlFor="tour-levels">
+              盲注结构（小盲/大盲，逗号分隔，逐级递增）
+            </label>
+            <input
+              id="tour-levels"
+              className="input font-mono"
+              placeholder="10/20,20/40,40/80"
+              value={blindLevelsText}
+              onChange={(e) => setBlindLevelsText(e.target.value)}
+              required
+            />
+            <div className="mt-1 text-[11px] text-[var(--text-2)]">
+              要求大盲等于小盲的 2 倍，初始筹码不低于首级大盲的 10 倍。
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="tour-prize">
+              奖励比例（%，逗号分隔，按名次）
+            </label>
+            <input
+              id="tour-prize"
+              className="input font-mono"
+              placeholder="50,30,20"
+              value={prizeText}
+              onChange={(e) => setPrizeText(e.target.value)}
+            />
+          </div>
+          {type === 'mtt' && (
+            <div>
+              <label className="label" htmlFor="tour-start">
+                计划开赛时间
+              </label>
+              <input
+                id="tour-start"
+                type="datetime-local"
+                className="input"
+                value={startAtLocal}
+                onChange={(e) => setStartAtLocal(e.target.value)}
+                required
+              />
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button type="submit" className="btn btn-gold-fill" disabled={submitting}>
+            {submitting ? '创建中…' : '创建锦标赛'}
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
+            {loading ? '刷新中…' : '刷新列表'}
+          </button>
+        </div>
+      </form>
+
+      <div className="panel overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[900px] text-sm">
+            <thead>
+              <tr className="border-b border-white/5 text-left text-[11px] tracking-wider text-[var(--text-2)]">
+                <th className="px-4 py-2.5 font-normal">赛事</th>
+                <th className="px-4 py-2.5 font-normal">赛制 / 状态</th>
+                <th className="px-4 py-2.5 text-right font-normal">报名 / 人数</th>
+                <th className="px-4 py-2.5 text-right font-normal">报名费 / 奖池</th>
+                <th className="px-4 py-2.5 font-normal">时间</th>
+                <th className="px-4 py-2.5 text-right font-normal">操作</th>
+              </tr>
+            </thead>
+            <tbody>
+              {list.map((t) => (
+                <tr key={t.id} className="table-row-hover border-b border-white/5 last:border-b-0">
+                  <td className="px-4 py-3">
+                    <div className="font-medium text-[var(--text-0)]">{t.name}</div>
+                    <div className="mt-0.5 font-mono text-[10px] text-[var(--text-2)]">
+                      {t.id}
+                      {t.roomId ? ` · 牌桌 #${t.roomId}` : ''}
+                    </div>
+                  </td>
+                  <td className="px-4 py-3">
+                    <div className="flex flex-wrap gap-1">
+                      <span className="badge">{TOURNAMENT_TYPE_LABEL[t.type]}</span>
+                      <span
+                        className={`badge ${
+                          t.status === 'running'
+                            ? 'badge-green'
+                            : t.status === 'registering'
+                              ? 'badge-gold'
+                              : t.status === 'cancelled'
+                                ? 'badge-red'
+                                : ''
+                        }`}
+                      >
+                        {TOURNAMENT_STATUS_LABEL[t.status]}
+                      </span>
+                    </div>
+                  </td>
+                  <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--text-1)]">
+                    {t.registeredCount} / {t.entryCount} / {t.maxPlayers}
+                  </td>
+                  <td className="px-4 py-3 text-right text-xs tabular-nums text-[var(--text-1)]">
+                    <div>◉ {formatChips(t.buyIn)}</div>
+                    <div className="text-[var(--gold)]">奖池 ◉ {formatChips(t.prizePool)}</div>
+                  </td>
+                  <td className="px-4 py-3 text-xs leading-5 text-[var(--text-2)]">
+                    <div>创建 {formatDateTime(t.createdAt)}</div>
+                    {t.type === 'mtt' && t.startAt && <div>开赛 {formatDateTime(t.startAt)}</div>}
+                    {t.startedAt && <div>开始 {formatDateTime(t.startedAt)}</div>}
+                    {t.finishedAt && <div>结束 {formatDateTime(t.finishedAt)}</div>}
+                  </td>
+                  <td className="px-4 py-3 text-right">
+                    <div className="flex flex-wrap justify-end gap-1.5">
+                      {t.status === 'registering' && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-success btn-sm"
+                            disabled={busyId === t.id}
+                            onClick={() => void start(t.id)}
+                          >
+                            手动开赛
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-danger btn-sm"
+                            disabled={busyId === t.id}
+                            onClick={() => void cancel(t.id)}
+                          >
+                            取消退款
+                          </button>
+                        </>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm"
+                        onClick={() => void openDetail(t.id)}
+                      >
+                        详情
+                      </button>
+                    </div>
+                  </td>
+                </tr>
+              ))}
+              {!loading && list.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-[var(--text-2)]">
+                    尚未创建任何锦标赛
+                  </td>
+                </tr>
+              )}
+              {loading && list.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="px-4 py-10 text-center text-sm text-[var(--text-2)]">
+                    加载中…
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {detail && (
+        <Modal
+          title={`赛事详情 · ${detail.name}`}
+          onClose={() => setDetail(null)}
+          widthClass="max-w-2xl"
+        >
+          <div className="space-y-3 text-sm">
+            <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+              <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+                <div className="text-[10px] text-[var(--text-2)]">状态</div>
+                <div className="mt-0.5 text-[var(--text-0)]">
+                  {TOURNAMENT_STATUS_LABEL[detail.status]}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+                <div className="text-[10px] text-[var(--text-2)]">人数上限</div>
+                <div className="mt-0.5 tabular-nums text-[var(--text-0)]">{detail.maxPlayers}</div>
+              </div>
+              <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+                <div className="text-[10px] text-[var(--text-2)]">初始筹码</div>
+                <div className="mt-0.5 tabular-nums text-[var(--text-0)]">
+                  {formatChips(detail.startingChips)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/[0.06] bg-black/20 p-2.5">
+                <div className="text-[10px] text-[var(--text-2)]">奖池</div>
+                <div className="mt-0.5 tabular-nums text-[var(--gold)]">
+                  ◉ {formatChips(detail.prizePool)}
+                </div>
+              </div>
+            </div>
+            <div className="text-xs leading-5 text-[var(--text-1)]">
+              <div>
+                盲注结构：
+                {detail.blindLevels.map((l) => `${l.smallBlind}/${l.bigBlind}`).join(' → ')}（每{' '}
+                {detail.blindLevelSec} 秒升级）
+              </div>
+              <div>
+                奖励比例：
+                {detail.prizePercentages.map((p, i) => `第 ${i + 1} 名 ${p}%`).join('，')}
+              </div>
+            </div>
+            <div className="max-h-[260px] overflow-y-auto rounded-xl border border-white/[0.06]">
+              <table className="w-full text-xs">
+                <thead>
+                  <tr className="border-b border-white/5 text-left text-[10px] tracking-wider text-[var(--text-2)]">
+                    <th className="px-3 py-2 font-normal">玩家</th>
+                    <th className="px-3 py-2 font-normal">状态</th>
+                    <th className="px-3 py-2 text-right font-normal">名次</th>
+                    <th className="px-3 py-2 text-right font-normal">奖励</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {detail.entries.map((e) => (
+                    <tr key={e.userId} className="border-b border-white/5 last:border-b-0">
+                      <td className="px-3 py-2 text-[var(--text-0)]">
+                        {e.displayName}
+                        <span className="ml-1.5 font-mono text-[10px] text-[var(--text-2)]">
+                          {e.userId}
+                        </span>
+                      </td>
+                      <td className="px-3 py-2 text-[var(--text-1)]">
+                        {TOURNAMENT_ENTRY_STATUS_LABEL[e.status]}
+                      </td>
+                      <td className="px-3 py-2 text-right tabular-nums">{e.rank ?? '—'}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-[var(--gold)]">
+                        {e.prize > 0 ? `◉ ${formatChips(e.prize)}` : '—'}
+                      </td>
+                    </tr>
+                  ))}
+                  {detail.entries.length === 0 && (
+                    <tr>
+                      <td colSpan={4} className="px-3 py-8 text-center text-[var(--text-2)]">
+                        暂无报名记录
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 export function AdminRiskTab() {
   const [days, setDays] = useState(30);
   const [minHands, setMinHands] = useState(5);
@@ -650,6 +1155,44 @@ export function AdminRiskTab() {
   const [limitPerUser, setLimitPerUser] = useState(5);
   const [devicesLoading, setDevicesLoading] = useState(true);
   const [resettingUser, setResettingUser] = useState<string | null>(null);
+  const [colDays, setColDays] = useState(30);
+  const [colMinHands, setColMinHands] = useState(5);
+  const [colMinScore, setColMinScore] = useState(40);
+  const [collusion, setCollusion] = useState<RiskCollusionRow[]>([]);
+  const [colLoading, setColLoading] = useState(true);
+  const [colCriteria, setColCriteria] = useState<{
+    minHands: number;
+    minScore: number;
+    days: number;
+    weights: { overlap: number; opposite: number; transfer: number; direction: number };
+    modelVersion: string;
+  } | null>(null);
+
+  const loadCollusion = async (
+    d = colDays,
+    m = colMinHands,
+    s = colMinScore,
+  ) => {
+    setColLoading(true);
+    try {
+      const res = await api<{
+        rows: RiskCollusionRow[];
+        criteria: {
+          minHands: number;
+          minScore: number;
+          days: number;
+          weights: { overlap: number; opposite: number; transfer: number; direction: number };
+          modelVersion: string;
+        };
+      }>(`/admin/risk/collusion?days=${d}&minHands=${m}&minScore=${s}`);
+      setCollusion(res.rows);
+      setColCriteria(res.criteria);
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setColLoading(false);
+    }
+  };
 
   const loadSameTable = async (d = days, m = minHands) => {
     setSameLoading(true);
@@ -697,6 +1240,7 @@ export function AdminRiskTab() {
     void loadSameTable(30, 5);
     void loadWinRates(30, 10);
     void loadDevices();
+    void loadCollusion(30, 5, 40);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -727,6 +1271,160 @@ export function AdminRiskTab() {
 
   return (
     <div className="space-y-5">
+      <div className="panel p-4" data-testid="collusion-panel">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="text-sm font-semibold text-[var(--text-0)]">进阶防伙牌模型（牌谱行为评分）</div>
+            <p className="mt-0.5 max-w-2xl text-xs leading-5 text-[var(--text-2)]">
+              基于最近牌谱统计玩家两两组合的频繁同桌、输赢反向、筹码转移与方向一致性，按样本量置信度缩放得到 0-100
+              风险分。结果仅为人工复核线索，不自动处罚。
+              {colCriteria && (
+                <>
+                  {' '}
+                  模型版本 {colCriteria.modelVersion}，权重：同桌重叠 {colCriteria.weights.overlap} / 反向输赢{' '}
+                  {colCriteria.weights.opposite} / 筹码转移 {colCriteria.weights.transfer} / 方向一致性{' '}
+                  {colCriteria.weights.direction}。
+                </>
+              )}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-end gap-2">
+            <div>
+              <label className="label" htmlFor="risk-col-days">
+                统计天数
+              </label>
+              <input
+                id="risk-col-days"
+                type="number"
+                min={1}
+                max={180}
+                className="input w-24"
+                value={colDays}
+                onChange={(e) => setColDays(Number(e.target.value) || 30)}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="risk-col-min">
+                最少共同手数
+              </label>
+              <input
+                id="risk-col-min"
+                type="number"
+                min={1}
+                max={500}
+                className="input w-28"
+                value={colMinHands}
+                onChange={(e) => setColMinHands(Number(e.target.value) || 5)}
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="risk-col-score">
+                标记分数阈值
+              </label>
+              <input
+                id="risk-col-score"
+                type="number"
+                min={0}
+                max={100}
+                className="input w-24"
+                value={colMinScore}
+                onChange={(e) => setColMinScore(Number(e.target.value) || 0)}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={colLoading}
+              onClick={() => void loadCollusion(colDays, colMinHands, colMinScore)}
+            >
+              {colLoading ? '分析中…' : '分析'}
+            </button>
+          </div>
+        </div>
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[900px] text-sm">
+            <thead>
+              <tr className="border-b border-white/5 text-left text-[11px] tracking-wider text-[var(--text-2)]">
+                <th className="px-3 py-2 font-normal">玩家组合</th>
+                <th className="px-3 py-2 text-right font-normal">风险分</th>
+                <th className="px-3 py-2 font-normal">标记</th>
+                <th className="px-3 py-2 text-right font-normal">共同手数</th>
+                <th className="px-3 py-2 text-right font-normal">同桌重叠</th>
+                <th className="px-3 py-2 text-right font-normal">反向输赢</th>
+                <th className="px-3 py-2 text-right font-normal">筹码转移</th>
+                <th className="px-3 py-2 text-right font-normal">方向一致性</th>
+                <th className="px-3 py-2 font-normal">最近同桌</th>
+              </tr>
+            </thead>
+            <tbody>
+              {collusion.map((row) => (
+                <tr
+                  key={`${row.userIdA}-${row.userIdB}`}
+                  className="border-b border-white/5 last:border-b-0"
+                >
+                  <td className="px-3 py-2.5">
+                    <div className="text-[var(--text-0)]">
+                      {row.nameA} <span className="text-[var(--text-2)]">vs</span> {row.nameB}
+                    </div>
+                    <div className="font-mono text-[10px] text-[var(--text-2)]">
+                      {row.userIdA} · {row.userIdB} · 共同房间 {row.sharedRooms}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right font-semibold tabular-nums text-[var(--text-0)]">
+                    {row.score.toFixed(1)}
+                  </td>
+                  <td className="px-3 py-2.5">
+                    {row.flagged ? (
+                      <span className="badge badge-red">高风险</span>
+                    ) : (
+                      <span className="badge">正常</span>
+                    )}
+                  </td>
+                  <td className="px-3 py-2.5 text-right tabular-nums text-[var(--text-1)]">
+                    {row.sharedHands}
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-xs tabular-nums text-[var(--text-1)]">
+                    <div>{(row.overlapRate * 100).toFixed(1)}%</div>
+                    <div className="text-[10px] text-[var(--text-2)]">因子 {row.factors.overlap}</div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-xs tabular-nums text-[var(--text-1)]">
+                    <div>{(row.oppositeRate * 100).toFixed(1)}%</div>
+                    <div className="text-[10px] text-[var(--text-2)]">因子 {row.factors.opposite}</div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-xs tabular-nums text-[var(--text-1)]">
+                    <div>{formatChips(Math.round(row.offsetChips))}</div>
+                    <div className="text-[10px] text-[var(--text-2)]">
+                      {(row.transferRate * 100).toFixed(1)}% · 因子 {row.factors.transfer}
+                    </div>
+                  </td>
+                  <td className="px-3 py-2.5 text-right text-xs tabular-nums text-[var(--text-1)]">
+                    <div>{(row.directionConsistency * 100).toFixed(1)}%</div>
+                    <div className="text-[10px] text-[var(--text-2)]">因子 {row.factors.direction}</div>
+                  </td>
+                  <td className="px-3 py-2.5 text-xs text-[var(--text-1)]">
+                    {formatDateTime(row.lastPlayedAt)}
+                  </td>
+                </tr>
+              ))}
+              {!colLoading && collusion.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-3 py-8 text-center text-sm text-[var(--text-2)]">
+                    当前条件下暂无两两共同手数达标的组合
+                  </td>
+                </tr>
+              )}
+              {colLoading && collusion.length === 0 && (
+                <tr>
+                  <td colSpan={9} className="px-3 py-8 text-center text-sm text-[var(--text-2)]">
+                    加载中…
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
       <div className="panel p-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>

@@ -23,6 +23,7 @@ import {
   AdminBookingsTab,
   AdminReportsTab,
   AdminRiskTab,
+  AdminTournamentsTab,
   AdminTrendChart,
 } from './AdminOpsTabs';
 
@@ -35,6 +36,7 @@ const TABS = [
   { key: 'items', label: '道具' },
   { key: 'rankings', label: '排行榜' },
   { key: 'bookings', label: '预约' },
+  { key: 'tournaments', label: '锦标赛' },
   { key: 'reports', label: '举报工单' },
   { key: 'activities', label: '运营活动' },
   { key: 'risk', label: '风控' },
@@ -67,7 +69,7 @@ export function AdminPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-[0.04em]">管理后台</h1>
           <p className="mt-1 text-sm text-[var(--text-1)]">
-            平台数据看板、用户封禁、房间监管、手牌审计、积分等级、道具、排行榜、预约、举报工单、运营活动、风控与公告配置。
+            平台数据看板、用户封禁、房间监管、手牌审计、积分等级、道具、排行榜、预约、锦标赛、举报工单、运营活动、风控与公告配置。
           </p>
         </div>
         <span className="badge badge-purple">管理员：{user.displayName}</span>
@@ -98,6 +100,7 @@ export function AdminPage() {
       {tab === 'items' && <AdminItemsTab />}
       {tab === 'rankings' && <AdminRankingsTab />}
       {tab === 'bookings' && <AdminBookingsTab />}
+      {tab === 'tournaments' && <AdminTournamentsTab />}
       {tab === 'reports' && <AdminReportsTab />}
       {tab === 'activities' && <AdminActivitiesTab />}
       {tab === 'risk' && <AdminRiskTab />}

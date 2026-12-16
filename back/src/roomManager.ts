@@ -37,6 +37,8 @@ export interface CreateRoomInput {
   allowRebuy: boolean;
   isPrivate: boolean;
   password?: string;
+  kind?: 'cash' | 'tournament';
+  tournamentId?: string | null;
 }
 
 interface SeatMeta {
@@ -47,11 +49,15 @@ interface SeatMeta {
   title: string | null;
 }
 
-interface RoomRuntime {
+export interface RoomRuntime {
   id: string;
   name: string;
   hostId: string;
   hostName: string;
+  kind: 'cash' | 'tournament';
+  tournamentId: string | null;
+  tournamentLevel: number | null;
+  nextBlindUpAt: number | null;
   smallBlind: number;
   bigBlind: number;
   startingChips: number;
@@ -103,7 +109,7 @@ export class RoomManager {
   async init(): Promise<void> {
     const res = await this.pool.query(
       `SELECT id, name, host_id, host_name, small_blind, big_blind, starting_chips, max_players,
-              turn_timeout_sec, allow_rebuy, is_private, password_hash, created_at
+              turn_timeout_sec, allow_rebuy, is_private, password_hash, created_at, kind, tournament_id
          FROM rooms WHERE status = 'open'`,
     );
     for (const row of res.rows) {
@@ -121,6 +127,10 @@ export class RoomManager {
         isPrivate: row.is_private,
         passwordHash: row.password_hash,
         createdAt: new Date(row.created_at).getTime(),
+        kind: row.kind === 'tournament' ? 'tournament' : 'cash',
+        tournamentId: row.tournament_id ?? null,
+        tournamentLevel: row.kind === 'tournament' ? 1 : null,
+        nextBlindUpAt: null,
       });
       this.rooms.set(room.id, room);
     }
@@ -140,6 +150,10 @@ export class RoomManager {
     isPrivate: boolean;
     passwordHash: string | null;
     createdAt: number;
+    kind?: 'cash' | 'tournament';
+    tournamentId?: string | null;
+    tournamentLevel?: number | null;
+    nextBlindUpAt?: number | null;
   }): RoomRuntime {
     const config: TableConfig = {
       roomId: data.id,
@@ -152,6 +166,10 @@ export class RoomManager {
     };
     return {
       ...data,
+      kind: data.kind ?? 'cash',
+      tournamentId: data.tournamentId ?? null,
+      tournamentLevel: data.tournamentLevel ?? null,
+      nextBlindUpAt: data.nextBlindUpAt ?? null,
       engine: createTableState(config),
       seats: new Map(),
       turnTimer: null,
@@ -186,13 +204,15 @@ export class RoomManager {
       playerCount: room.engine.players.length,
       hostId: room.hostId,
       hostName: room.hostName,
+      kind: room.kind,
+      tournamentId: room.tournamentId,
       createdAt: room.createdAt,
     };
   }
 
   listPublicRooms(): RoomSummary[] {
     return [...this.rooms.values()]
-      .filter((r) => !r.isPrivate && !r.closing)
+      .filter((r) => !r.isPrivate && !r.closing && r.kind === 'cash')
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((r) => this.toSummary(r));
   }
@@ -242,10 +262,13 @@ export class RoomManager {
     const name = input.name?.trim() || `${host.displayName}的牌桌`;
     const passwordHash = input.isPrivate && input.password ? hashPassword(input.password) : null;
     const createdAt = Date.now();
+    const kind = input.kind ?? 'cash';
+    const tournamentId = input.tournamentId ?? null;
     await this.pool.query(
       `INSERT INTO rooms (id, name, host_id, host_name, small_blind, big_blind, starting_chips,
-                          max_players, turn_timeout_sec, allow_rebuy, is_private, password_hash, status)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open')`,
+                          max_players, turn_timeout_sec, allow_rebuy, is_private, password_hash, status,
+                          kind, tournament_id)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,'open',$13,$14)`,
       [
         id,
         name,
@@ -259,6 +282,8 @@ export class RoomManager {
         input.allowRebuy,
         input.isPrivate,
         passwordHash,
+        kind,
+        tournamentId,
       ],
     );
     const room = this.buildRuntime({
@@ -275,6 +300,8 @@ export class RoomManager {
       isPrivate: input.isPrivate,
       passwordHash,
       createdAt,
+      kind,
+      tournamentId,
     });
     this.rooms.set(id, room);
     this.broadcastLobby();
@@ -304,7 +331,7 @@ export class RoomManager {
       const amount = p.stack + p.totalContributed;
       removePlayerFromTable(engine, p.id);
       room.seats.delete(p.id);
-      if (amount > 0) {
+      if (amount > 0 && room.kind !== 'tournament') {
         try {
           await applyWalletDelta(this.pool, p.id, amount, 'cash_out', room.id);
         } catch (err) {
@@ -439,6 +466,10 @@ export class RoomManager {
       autoNextAt: room.autoNextAt,
       hostId: room.hostId,
       hostName: room.hostName,
+      kind: room.kind,
+      tournamentId: room.tournamentId,
+      tournamentLevel: room.tournamentLevel,
+      nextBlindUpAt: room.nextBlindUpAt,
       players,
       viewer,
       yourTurn,
@@ -581,7 +612,10 @@ export class RoomManager {
       // Notify the client explicitly and mark pending; afterEngineChange will persist the
       // hand and cash the player out once the hand is over (or auto-fold them if still active).
       this.io.to(`user:${pid}`).emit('table:kicked', {
-        reason: `连续 ${this.config.afkTimeoutLimit} 次超时未行动，已自动离座`,
+        reason:
+          room.kind === 'tournament'
+            ? `连续 ${this.config.afkTimeoutLimit} 次超时未行动，已按淘汰处理`
+            : `连续 ${this.config.afkTimeoutLimit} 次超时未行动，已自动离座`,
       });
       for (const s of this.hub.socketsOf(pid)) {
         s.leave(`room:${room.id}`);
@@ -688,6 +722,34 @@ export class RoomManager {
       console.error(`[room ${room.id}] failed to persist hand #${handNumber}`, err);
     }
 
+    if (room.kind === 'tournament' && room.tournamentId) {
+      const snapshots = engine.players.map((p) => ({
+        userId: p.id,
+        stack: p.stack,
+        pendingLeave: p.pendingLeave,
+      }));
+      if (this.onTournamentHand) {
+        try {
+          await this.onTournamentHand({
+            roomId: room.id,
+            tournamentId: room.tournamentId,
+            players: snapshots,
+          });
+        } catch (err) {
+          console.error(`[room ${room.id}] tournament hand hook failed`, err);
+        }
+      }
+      this.broadcastLobby();
+      if (this.rooms.has(room.id) && !room.closing) {
+        if (canStartHand(engine)) {
+          this.scheduleNextHand(room, this.config.autoNextHandMs);
+        } else {
+          this.cancelNextHand(room);
+        }
+      }
+      return;
+    }
+
     // Remove players who asked to leave (or were kicked) during the hand.
     for (const p of [...engine.players]) {
       if (p.pendingLeave) {
@@ -718,7 +780,7 @@ export class RoomManager {
     removePlayerFromTable(engine, userId);
     room.seats.delete(userId);
     room.timeoutCounts.delete(userId);
-    if (amount > 0) {
+    if (amount > 0 && room.kind !== 'tournament') {
       try {
         await applyWalletDelta(this.pool, userId, amount, 'cash_out', room.id);
       } catch (err) {
@@ -771,6 +833,110 @@ export class RoomManager {
       await this.forceRemoveUserFromRoom(room, userId, '账号已被封禁');
     }
     this.hub.disconnectUser(userId);
+  }
+
+  // ---------- Tournament helpers ----------
+
+  private onTournamentHand?: (info: {
+    roomId: string;
+    tournamentId: string;
+    players: Array<{ userId: string; stack: number; pendingLeave: boolean }>;
+  }) => Promise<void> | void;
+
+  setTournamentHandHandler(
+    handler: (info: {
+      roomId: string;
+      tournamentId: string;
+      players: Array<{ userId: string; stack: number; pendingLeave: boolean }>;
+    }) => Promise<void> | void,
+  ): void {
+    this.onTournamentHand = handler;
+  }
+
+  async seatTournamentEntries(
+    roomId: string,
+    entries: Array<{
+      userId: string;
+      displayName: string;
+      avatar: string;
+      frame: string | null;
+      title: string | null;
+    }>,
+  ): Promise<void> {
+    const room = this.rooms.get(roomId);
+    if (!room || room.kind !== 'tournament') throw new Error('赛事房间不存在');
+    for (const entry of entries) {
+      if (room.engine.players.some((p) => p.id === entry.userId)) continue;
+      addPlayerToTable(room.engine, {
+        id: entry.userId,
+        name: entry.displayName,
+        avatar: entry.avatar,
+        stack: room.startingChips,
+      });
+      room.seats.set(entry.userId, {
+        userId: entry.userId,
+        avatar: entry.avatar,
+        buyInTotal: 0,
+        frame: entry.frame,
+        title: entry.title,
+      });
+    }
+    this.broadcastState(room);
+  }
+
+  async startTournamentRoomHand(roomId: string): Promise<{ ok: boolean; error?: string }> {
+    const room = this.rooms.get(roomId);
+    if (!room || room.kind !== 'tournament') return { ok: false, error: '赛事房间不存在' };
+    return this.beginHand(room);
+  }
+
+  removeTournamentPlayer(roomId: string, userId: string, reason: string): void {
+    const room = this.rooms.get(roomId);
+    if (!room || room.closing) return;
+    const player = room.engine.players.find((p) => p.id === userId);
+    this.io.to(`user:${userId}`).emit('table:kicked', { reason });
+    for (const s of this.hub.socketsOf(userId)) {
+      s.leave(`room:${room.id}`);
+    }
+    if (!player) {
+      room.seats.delete(userId);
+      this.broadcastState(room);
+      return;
+    }
+    removePlayerFromTable(room.engine, userId);
+    room.seats.delete(userId);
+    room.timeoutCounts.delete(userId);
+    room.chatTimes.delete(userId);
+    if (room.engine.currentTurnPlayerId === userId) {
+      this.autoFoldPending(room);
+    }
+    this.broadcastState(room);
+    this.broadcastLobby();
+  }
+
+  notifyRoom(roomId: string, payload: { message: string; kind: 'info' | 'success' | 'error' }): void {
+    this.io.to(`room:${roomId}`).emit('table:toast', payload);
+  }
+
+  setRoomBlinds(
+    roomId: string,
+    smallBlind: number,
+    bigBlind: number,
+    level: number,
+    nextBlindUpAt: number | null,
+  ): boolean {
+    const room = this.rooms.get(roomId);
+    if (!room || room.closing) return false;
+    if (isHandActive(room.engine.phase)) return false;
+    room.smallBlind = smallBlind;
+    room.bigBlind = bigBlind;
+    room.engine.smallBlind = smallBlind;
+    room.engine.bigBlind = bigBlind;
+    room.engine.minRaise = bigBlind;
+    room.tournamentLevel = level;
+    room.nextBlindUpAt = nextBlindUpAt;
+    this.broadcastState(room);
+    return true;
   }
 
   // ---------- Socket handlers ----------
@@ -894,6 +1060,9 @@ export class RoomManager {
       room.seats.delete(user.id);
     }
 
+    if (room.kind === 'tournament') {
+      return this.fail(socket, ack, '锦标赛牌桌仅限参赛玩家入座');
+    }
     if (this.findRoomByUser(user.id)) {
       return this.fail(socket, ack, '请先离开当前牌桌');
     }
@@ -988,6 +1157,9 @@ export class RoomManager {
       await socket.leave(`room:${room.id}`);
       this.ok(ack);
       return;
+    }
+    if (room.kind === 'tournament') {
+      return this.fail(socket, ack, '锦标赛进行中无法主动离桌，请完成比赛或等待淘汰');
     }
     if (isHandActive(room.engine.phase)) {
       p.pendingLeave = true;
@@ -1085,6 +1257,7 @@ export class RoomManager {
     if (!room) return this.fail(socket, ack, '你不在牌桌中');
     const p = room.engine.players.find((x) => x.id === user.id);
     if (!p) return this.fail(socket, ack, '你不在牌桌中');
+    if (room.kind === 'tournament') return this.fail(socket, ack, '锦标赛不支持补码');
     if (!room.allowRebuy) return this.fail(socket, ack, '本桌不允许补码');
     if (isHandActive(room.engine.phase)) {
       return this.fail(socket, ack, '牌局进行中无法补码，请在本手结束后补码');

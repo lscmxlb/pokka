@@ -14,6 +14,7 @@ import { ProfilePage } from './pages/ProfilePage';
 import { RankingsPage } from './pages/RankingsPage';
 import { ItemsPage } from './pages/ItemsPage';
 import { ClubsPage } from './pages/ClubsPage';
+import { TournamentsPage } from './pages/TournamentsPage';
 import { AdminPage } from './pages/AdminPage';
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -70,6 +71,7 @@ export default function App() {
           <Route path="/rankings" element={<RankingsPage />} />
           <Route path="/items" element={<ItemsPage />} />
           <Route path="/clubs" element={<ClubsPage />} />
+          <Route path="/tournaments" element={<TournamentsPage />} />
           <Route path="/admin" element={<AdminPage />} />
         </Route>
         <Route

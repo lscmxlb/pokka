@@ -1,4 +1,4 @@
-# 接口与实时协议（PROTOCOL）v1.3
+# 接口与实时协议（PROTOCOL）v1.4
 
 ## 1. 通用
 - Base URL：`/api`（开发环境 Vite 代理到后端 `http://127.0.0.1:4000`）。
@@ -38,7 +38,9 @@
 | GET | `/api/rooms/:id` | - | `{room}` |
 | DELETE | `/api/rooms/:id` | - | `{ok}`（房主或管理员） |
 
-`RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, hostName, createdAt}`
+`RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, hostId, hostName, kind: 'cash'|'tournament', tournamentId: string|null, createdAt}`。
+
+`GET /api/rooms` 与大厅推送仅包含 `kind='cash'` 的公开房间；锦标赛房间为私密房间，不出现在公开列表。锦标赛房间调用 `DELETE /api/rooms/:id` 或后台 `POST /api/admin/rooms/:id/close` 返回 409「赛事牌桌请通过赛事管理操作」。
 
 ### 订房预约（需登录）
 | 方法 | 路径 | 请求 | 响应 |
@@ -101,12 +103,40 @@
 
 积分来源与幂等：`points_ledger` 记录 `delta/points_after/reason/ref_id/note/operator_id`，同一 `(user_id, reason, ref_id)` 唯一，重复结算不会重复计分。`reason`：`hand_result`（`ref_id=hand:{handId}`）、`online_duration`（`ref_id=online:{day}:{points}`）、`item_purchase`（`ref_id=item:{itemId}`，筹码购买正/零向奖励或积分购买负向扣减）、`recharge`（管理员充值，`ref_id=recharge:{uuid}`）、`admin_adjust`（`ref_id=adjust:{uuid}`）。排行榜仅统计 `role='player'` 且未封禁用户；同分按创建时间、用户 ID 稳定排序。
 
+### 锦标赛（需登录；管理员创建与管理）
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/api/tournaments` | - | `{tournaments: TournamentSummary[]}`（按 running / registering / finished / cancelled 优先与创建时间倒序，最多 100 条；含 `myEntry`） |
+| GET | `/api/tournaments/:id` | - | `{tournament: TournamentDetail}`（含全部 `entries` 与 `myEntry`） |
+| POST | `/api/tournaments/:id/register` | - | `{tournament: TournamentDetail}`（扣除报名费并写 `tournament_buyin` 流水；不合法状态 409） |
+| POST | `/api/tournaments/:id/unregister` | - | `{tournament: TournamentDetail}`（仅 `registering` 且已报名；退款并写 `tournament_refund` 流水，条目状态 `refunded`） |
+
+`CreateTournamentRequest`: `{name, type, buyIn, startingChips, maxPlayers, turnTimeoutSec, blindLevels, blindLevelSec, prizePercentages?, startAt?}`；`name` 1–30 字、`buyIn` 0–1,000,000、`startingChips` 100–1,000,000 且 ≥10×首级大盲、`maxPlayers` 2–10、`turnTimeoutSec` 5–180、`blindLevels` 1–20 级且大盲=2×小盲且级别与盲注严格递增、`blindLevelSec` 1–3600、`prizePercentages` 1–10 个百分比且总和 (0,100]、MTT 的 `startAt` 必填且晚于当前时间。
+
+`TournamentSummary`: `{id, name, type: 'sng'|'mtt', status: 'registering'|'running'|'finished'|'cancelled', buyIn, startingChips, maxPlayers, turnTimeoutSec, blindLevels: [{level, smallBlind, bigBlind}], blindLevelSec, prizePercentages: number[], prizePool, startAt: number|null, roomId: string|null, entryCount, registeredCount, createdBy: string|null, createdAt, startedAt: number|null, finishedAt: number|null, myEntry: TournamentEntry|null}`。`TournamentDetail` 在其上增加 `entries: TournamentEntry[]`。`TournamentEntry`: `{tournamentId, userId, displayName, status: 'registered'|'active'|'eliminated'|'finished'|'refunded', rank: number|null, prize, registeredAt, eliminatedAt: number|null}`。
+
+报名规则：赛事须为 `registering`；同一用户仅可有一条有效报名（`refunded` 可再次报名并复用原记录回 `registered`）；人数达到 `maxPlayers` 返回 409。SNG 报名人数达到 `maxPlayers` 后自动开赛；MTT 到 `startAt` 时报名人数 ≥2 自动开赛，否则自动取消并退款。淘汰/完赛玩家发放 `tournament_prize` 流水，取消/退款写入 `tournament_refund`。
+
+### 进阶防伙牌（需 `role=admin`）
+| 方法 | 路径 | 响应 |
+|---|---|---|
+| GET | `/api/admin/risk/collusion?days=30&minHands=5&minScore=40` | `{rows: RiskCollusionRow[], criteria}` |
+
+`days` 默认 30（钳制 1–180）、`minHands` 默认 5（钳制 1–500）、`minScore` 默认 40（钳制 0–100）。查询统计周期内最近 5000 手牌（`played_at DESC, id DESC`），按玩家两两组合计算启发式风险分。
+
+`criteria`: `{days, minHands, minScore, weights: {overlap: 30, opposite: 20, transfer: 25, direction: 15}, modelVersion: 'collusion-heuristic-v1'}`。`RiskCollusionRow`: `{userIdA, nameA, userIdB, nameB, sharedHands, sharedRooms, oppositeHands, offsetChips, overlapRate, oppositeRate, transferRate, directionConsistency, score, flagged, factors: {overlap, opposite, transfer, direction}, lastPlayedAt}`；`score = min(100, round((factor.overlap + factor.opposite + factor.transfer + factor.direction) × min(1, sharedHands/minHands)))`，`flagged = score >= minScore`，按风险分、共同手数、最近同桌时间降序最多返回 100 行。结果仅供人工复核，不自动处罚。
+
 ### 管理后台（需 `role=admin`）
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/admin/overview` | `{users, guests, rooms, hands, onlineSockets}` |
 | GET | `/api/admin/dashboard` | `AdminDashboard`：在 overview 基础上增加 `{clubs, scheduledBookings, openReports, activities, trends: [{date:'YYYY-MM-DD', newUsers, hands, pointsDelta, walletVolume}]}`（近 7 日含今日，按日期升序） |
 | GET | `/api/admin/bookings` | `{bookings: RoomBooking[]}`（全部预约含 `userName`，按开始时间倒序，最多 200 条） |
+| GET | `/api/admin/tournaments` | `{tournaments: TournamentSummary[]}`（全部赛事，按创建时间倒序，最多 100 条） |
+| POST | `/api/admin/tournaments` | 创建赛事，请求体 `CreateTournamentRequest` → `{tournament: TournamentDetail}` |
+| GET | `/api/admin/tournaments/:id` | `{tournament: TournamentDetail}` |
+| POST | `/api/admin/tournaments/:id/start` | 手动开赛（报名中且报名人数 ≥2，否则 400/409）→ `{tournament: TournamentDetail}` |
+| POST | `/api/admin/tournaments/:id/cancel` | 取消报名中赛事并全额退款 → `{tournament: TournamentDetail}`（仅 `registering`，否则 409） |
 | GET | `/api/admin/reports?status=open\|resolved\|rejected` | `{reports: ReportItem[]}`（最多 200 条，待处理优先） |
 | PATCH | `/api/admin/reports/:id` | `{status: 'resolved'\|'rejected', adminNote?}`（备注 ≤300 字）→ `{report: ReportItem}`，记录处理管理员与时间 |
 | GET/POST `/api/admin/activities` | GET 列表 / POST `{title, description?, enabled?, startAt?, endAt?}` → `{activity: Activity}`（标题 1–40 字、描述 ≤300 字；同时提供起止时间时结束须晚于开始） |
@@ -154,6 +184,8 @@
 | `table:toast` | `{message, kind}` | 轻量通知（入座、离桌、买入等） |
 | `chat:message` | `{id, userId, name, text, at}` | 牌桌消息 |
 | `booking:reminder` | `{booking: RoomBooking, roomId: string, message: string}` | 仅推送给预约玩家：到点已自动创建牌桌，客户端显示提醒横幅/提示并可进入房间 |
+| `tournament:update` | `{tournamentId: string}` | 赛事列表/详情有变更（报名、取消、开赛、结束等），客户端据此刷新赛事数据 |
+| `tournament:finished` | `{tournamentId, name, rank: number|null, prize: number}` | 仅推送给参赛玩家：赛事结束后的个人名次与奖励，客户端弹出提示；被淘汰/完赛同时收到 `table:kicked` |
 
 ### `ClientTableState`
 ```ts
@@ -165,6 +197,7 @@
   dealerPlayerId: string|null, smallBlindPlayerId: string|null, bigBlindPlayerId: string|null,
   maxPlayers, startingChips, allowRebuy, turnTimeoutSec, autoNextAt: number|null,
   hostId, hostName,
+  kind: 'cash'|'tournament', tournamentId: string|null, tournamentLevel: number|null, nextBlindUpAt: number|null,
   players: [{
     id, name, avatar, seatIndex, stack, currentBet, totalContributed,
     folded, allIn, connected, pendingLeave,
@@ -183,6 +216,10 @@
 }
 ```
 
+### P2 协议类型摘要
+- `TournamentSummary` / `TournamentDetail` / `TournamentEntry` / `CreateTournamentRequest` 见上方锦标赛章节；`RiskCollusionRow` / `RiskCollusionFactors` 见进阶防伙牌章节。
+- `ClientTableState.kind` 区分普通现金牌桌与锦标赛牌桌；`tournamentLevel` / `nextBlindUpAt` 为锦标赛当前盲注级别与下一级升级时间（最后一级时为 `null`）。
+
 ### P1 协议类型摘要
 - `Activity`: `{id, title, description, enabled, startAt: number|null, endAt: number|null, active, createdAt}`（`active` 表示启用且当前处于时间窗口内）。
 - `ClubMemberInfo`: `{userId, displayName, avatar, level, levelName, points, role, joinedAt}`；`ClubRankingEntry`: `{rank, userId, displayName, avatar, level, levelName, points, role}`。
@@ -199,4 +236,5 @@
 - 重连后 `table:join` 幂等：若用户已在房内，直接回传当前 `table:state`，不重复扣款。
 - 预约到点创建牌桌后必须向预约玩家推送 `booking:reminder`（含 `roomId` 与 `message`）；若更新预约状态失败则关闭刚创建的牌桌。
 - 公开配置 `GET /api/settings` 仅暴露公告与生效活动；其余 `/api/*` 除健康检查与认证接口外均需有效 JWT。
-- 俱乐部/举报/预约接口的越权与状态冲突分别返回 403/404/409；设备超限返回 403。
+- 俱乐部/举报/预约/赛事接口的越权与状态冲突分别返回 403/404/409；设备超限返回 403。
+- 锦标赛牌桌：非参赛玩家 `table:join` 被拒绝；`table:leave` 与 `table:rebuy` 返回错误（`table:chat` 允许）；管理员关房/删除房间返回 409「赛事牌桌请通过赛事管理操作」；赛事结束/淘汰必须通过 `table:kicked` 与 `tournament:finished` 明确通知客户端，避免停留旧牌桌。

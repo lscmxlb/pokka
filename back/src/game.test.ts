@@ -28,7 +28,7 @@ let clients: TestClient[] = [];
 
 async function resetDb(): Promise<void> {
   await pool.query(
-    'TRUNCATE points_ledger, online_daily, user_items, hand_participants, hands, wallet_ledger, otp_codes, user_stats, rooms, room_bookings, club_members, clubs, login_devices, reports, activities, users RESTART IDENTITY CASCADE',
+    'TRUNCATE tournament_entries, tournaments, points_ledger, online_daily, user_items, hand_participants, hands, wallet_ledger, otp_codes, user_stats, rooms, room_bookings, club_members, clubs, login_devices, reports, activities, users RESTART IDENTITY CASCADE',
   );
   const redis = new Redis('redis://127.0.0.1:56379');
   const keys = await redis.keys('otp:rl:*');
@@ -252,16 +252,43 @@ describe('realtime table gameplay', () => {
     expect(otherStats.body.handsPlayed).toBe(1);
     expect(otherStats.body.netChips + hostStats.body.netChips).toBe(0);
 
-    // rebuy for the loser at showdown
-    const loser = finalState.players.find((p) => p.stack < 2000)!;
+    // rebuy for the loser at showdown; a split pot leaves both at 2000, so play one folded hand first
+    let loser = finalState.players.find((p) => p.stack < 2000);
+    let loserHand = 1;
+    if (!loser) {
+      const restartAck = await hostC.start(roomId);
+      expect(restartAck.ok, restartAck.error).toBe(true);
+      const next = await hostC.waitState(
+        (s) => s.handNumber === 2 && s.phase === 'preflop' && s.currentTurnPlayerId !== null,
+        6000,
+        'second hand preflop',
+      );
+      const pid = next.currentTurnPlayerId!;
+      const actor = pid === hostUser.user.id ? hostC : otherC;
+      await actor.waitState(
+        (s) => s.handNumber === 2 && s.currentTurnPlayerId === pid && s.yourTurn && s.availableActions !== null,
+        6000,
+        'second hand turn',
+      );
+      const foldAck = await actor.action({ type: 'fold' });
+      expect(foldAck.ok, foldAck.error).toBe(true);
+      const settled = await hostC.waitState(
+        (s) => s.handNumber === 2 && s.result !== null,
+        6000,
+        'second hand settled',
+      );
+      loser = settled.players.find((p) => p.stack < 2000);
+      loserHand = 2;
+    }
     expect(loser).toBeTruthy();
-    const loserUser = loser.id === hostUser.user.id ? hostUser : otherUser;
-    const loserC = loser.id === hostUser.user.id ? hostC : otherC;
-    const need = 2000 - loser.stack;
+    const loserId = loser!.id;
+    const loserUser = loserId === hostUser.user.id ? hostUser : otherUser;
+    const loserC = loserId === hostUser.user.id ? hostC : otherC;
+    const need = 2000 - loser!.stack;
     const walletBeforeRebuy = await getWallet(loserUser.token);
     const rebuyAck = await loserC.rebuy();
     expect(rebuyAck.ok, rebuyAck.error).toBe(true);
-    await loserC.waitState((s) => s.handNumber === 1 && s.players.find((p) => p.id === loser.id)?.stack === 2000);
+    await loserC.waitState((s) => s.handNumber === loserHand && s.players.find((p) => p.id === loserId)?.stack === 2000);
     const walletAfterRebuy = await getWallet(loserUser.token);
     expect(walletAfterRebuy.balance).toBe(walletBeforeRebuy.balance - need);
     expect(walletAfterRebuy.entries[0]).toMatchObject({ delta: -need, reason: 'rebuy' });
@@ -269,11 +296,11 @@ describe('realtime table gameplay', () => {
     expect(rebuyAgain.ok).toBe(false);
 
     // leave at showdown cashes out the stack
-    const winnerC = loser.id === hostUser.user.id ? otherC : hostC;
+    const winnerC = loserId === hostUser.user.id ? otherC : hostC;
     const leaveAck = await loserC.leave();
     expect(leaveAck.ok).toBe(true);
     const remaining = await winnerC.waitState(
-      (s) => s.handNumber === 1 && s.players.length === 1 && s.players[0].id !== loser.id,
+      (s) => s.handNumber === loserHand && s.players.length === 1 && s.players[0].id !== loserId,
       5000,
       'loser removed',
     );

@@ -35,6 +35,8 @@ import type {
   RiskWinRateRow,
   ServerToClientEvents,
   SocketData,
+  TournamentDetail,
+  TournamentSummary,
   WalletEntry,
 } from '@poker/protocol';
 import { BookingService, BOOKING_SELECT, mapBookingRow, type BookingRow } from './bookings';
@@ -44,8 +46,10 @@ import { HttpError } from './errors';
 import { Hub, type AppServer } from './hub';
 import { createKv } from './kv';
 import { PointsService } from './points';
+import { computeCollusionRisk, type CollusionHandInput } from './risk';
 import { RoomManager, type CreateRoomInput } from './roomManager';
 import { generateOtp, sha256, signToken, verifyToken } from './security';
+import { TournamentService, type CreateTournamentInput } from './tournaments';
 
 export interface DbUser {
   id: string;
@@ -150,6 +154,7 @@ export interface AppContext {
   manager: RoomManager;
   points: PointsService;
   bookings: BookingService;
+  tournaments: TournamentService;
   pool: Pool;
   config: Config;
   listen(port?: number, host?: string): Promise<string>;
@@ -287,6 +292,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
   points.startOnlineTracking(() => manager.listOnlineSeatedUsers());
   const bookings = new BookingService(pool, manager, hub, config.bookingTickMs);
   bookings.start();
+  const tournaments = new TournamentService(pool, manager, hub, config);
+  tournaments.setBroadcaster((tournamentId) => {
+    io.to('lobby').emit('tournament:update', { tournamentId });
+  });
+  tournaments.start();
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) {
@@ -583,6 +593,30 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     };
   });
 
+  // ---------- Tournaments ----------
+  app.get('/api/tournaments', async (req) => {
+    const list = await tournaments.listForUser(req.authUser!.id);
+    return { tournaments: list };
+  });
+
+  app.get('/api/tournaments/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const tournament = await tournaments.getDetail(id, req.authUser!.id);
+    return { tournament };
+  });
+
+  app.post('/api/tournaments/:id/register', async (req) => {
+    const { id } = req.params as { id: string };
+    const tournament = await tournaments.register(id, req.authUser!.id);
+    return { tournament };
+  });
+
+  app.post('/api/tournaments/:id/unregister', async (req) => {
+    const { id } = req.params as { id: string };
+    const tournament = await tournaments.unregister(id, req.authUser!.id);
+    return { tournament };
+  });
+
   // ---------- Rooms ----------
   const createRoomSchema = z.object({
     name: z.string().trim().min(1, '房名不能为空').max(24, '房名最多 24 个字符').optional(),
@@ -648,6 +682,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const runtime = manager.getRuntime(roomId);
     const summary = manager.getRoomSummary(roomId);
     if (!runtime || !summary) throw new HttpError(404, '房间不存在或已关闭');
+    if (summary.kind === 'tournament') throw new HttpError(409, '赛事牌桌请通过赛事管理操作');
     const user = req.authUser!;
     const isAdmin = user.role === 'admin';
     if (!isAdmin && summary.hostId !== user.id) {
@@ -1501,6 +1536,104 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     return { ok: true };
   });
 
+  const tournamentInputSchema = z.object({
+    name: z.string().trim().min(1, '赛事名称不能为空').max(30, '赛事名称最多 30 个字符'),
+    type: z.enum(['sng', 'mtt']),
+    buyIn: z.number().int('报名费必须为整数').min(0, '报名费不能为负').max(1000000, '报名费最多 1000000'),
+    startingChips: z.number().int('初始筹码必须为整数').min(100, '初始筹码至少 100').max(1000000, '初始筹码最多 1000000'),
+    maxPlayers: z.number().int('人数必须为整数').min(2, '至少 2 人').max(10, '最多 10 人'),
+    turnTimeoutSec: z.number().int('倒计时必须为整数').min(5, '倒计时至少 5 秒').max(180, '倒计时最多 180 秒'),
+    blindLevels: z
+      .array(
+        z.object({
+          level: z.number().int().min(1).max(50),
+          smallBlind: z.number().int().min(1).max(100000),
+          bigBlind: z.number().int().min(2).max(200000),
+        }),
+      )
+      .min(1, '至少需要 1 个盲注级别')
+      .max(20, '最多 20 个盲注级别'),
+    blindLevelSec: z.number().int('升级间隔必须为整数').min(1, '升级间隔至少 1 秒').max(3600, '升级间隔最多 3600 秒'),
+    prizePercentages: z.array(z.number().finite().min(0).max(100)).min(1).max(10).optional(),
+    startAt: z.number().int('开赛时间无效').nullable().optional(),
+  });
+
+  function validateTournamentInput(raw: z.infer<typeof tournamentInputSchema>): CreateTournamentInput {
+    const levels = [...raw.blindLevels]
+      .map((l) => ({ level: Math.floor(l.level), smallBlind: Math.floor(l.smallBlind), bigBlind: Math.floor(l.bigBlind) }))
+      .sort((a, b) => a.level - b.level);
+    for (let i = 0; i < levels.length; i += 1) {
+      if (levels[i].bigBlind !== levels[i].smallBlind * 2) {
+        throw new HttpError(400, '每个盲注级别的大盲必须等于小盲的 2 倍');
+      }
+      if (i > 0 && (levels[i].level === levels[i - 1].level || levels[i].smallBlind <= levels[i - 1].smallBlind)) {
+        throw new HttpError(400, '盲注级别编号与盲注额必须严格递增');
+      }
+    }
+    if (raw.startingChips < levels[0].bigBlind * 10) {
+      throw new HttpError(400, `初始筹码必须不少于首个大盲的 10 倍（至少 ${levels[0].bigBlind * 10}）`);
+    }
+    const percentages = raw.prizePercentages ?? [50, 30, 20];
+    const totalPct = percentages.reduce((sum, v) => sum + v, 0);
+    if (totalPct <= 0 || totalPct > 100) {
+      throw new HttpError(400, '奖励比例之和必须大于 0 且不超过 100');
+    }
+    let startAt: number | null = null;
+    if (raw.type === 'mtt') {
+      if (raw.startAt === undefined || raw.startAt === null) {
+        throw new HttpError(400, 'MTT 定时赛必须设置开赛时间');
+      }
+      if (raw.startAt <= Date.now()) throw new HttpError(400, '开赛时间必须晚于当前时间');
+      startAt = raw.startAt;
+    }
+    return {
+      name: raw.name,
+      type: raw.type,
+      buyIn: raw.buyIn,
+      startingChips: raw.startingChips,
+      maxPlayers: raw.maxPlayers,
+      turnTimeoutSec: raw.turnTimeoutSec,
+      blindLevels: levels,
+      blindLevelSec: raw.blindLevelSec,
+      prizePercentages: percentages,
+      startAt,
+    };
+  }
+
+  app.get('/api/admin/tournaments', async (req) => {
+    assertAdmin(req);
+    const list = await tournaments.listAll();
+    return { tournaments: list };
+  });
+
+  app.post('/api/admin/tournaments', async (req) => {
+    const admin = assertAdmin(req);
+    const input = validateTournamentInput(tournamentInputSchema.parse(req.body));
+    const tournament = await tournaments.create(admin.id, input);
+    return { tournament };
+  });
+
+  app.get('/api/admin/tournaments/:id', async (req) => {
+    assertAdmin(req);
+    const { id } = req.params as { id: string };
+    const tournament = await tournaments.getDetail(id, null);
+    return { tournament };
+  });
+
+  app.post('/api/admin/tournaments/:id/start', async (req) => {
+    assertAdmin(req);
+    const { id } = req.params as { id: string };
+    const tournament = await tournaments.startTournament(id);
+    return { tournament };
+  });
+
+  app.post('/api/admin/tournaments/:id/cancel', async (req) => {
+    assertAdmin(req);
+    const { id } = req.params as { id: string };
+    const tournament = await tournaments.cancel(id);
+    return { tournament };
+  });
+
   app.get('/api/admin/risk/same-table', async (req) => {
     assertAdmin(req);
     const query = req.query as { days?: string; minHands?: string };
@@ -1604,6 +1737,52 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       };
     });
     return { rows, criteria: { days, minHands, abnormalWinRate: threshold } };
+  });
+
+  app.get('/api/admin/risk/collusion', async (req) => {
+    assertAdmin(req);
+    const query = req.query as { days?: string; minHands?: string; minScore?: string };
+    const daysRaw = Number(query.days ?? 30);
+    const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.floor(daysRaw), 1), 180) : 30;
+    const minRaw = Number(query.minHands ?? 5);
+    const minHands = Number.isFinite(minRaw) ? Math.min(Math.max(Math.floor(minRaw), 1), 500) : 5;
+    const scoreRaw = Number(query.minScore ?? 40);
+    const minScore = Number.isFinite(scoreRaw) ? Math.min(Math.max(Math.floor(scoreRaw), 0), 100) : 40;
+    const handsRes = await pool.query<{ room_id: string; played_at: Date | string; players: unknown }>(
+      `SELECT room_id, played_at, players
+         FROM hands
+        WHERE played_at >= NOW() - ($1::int * INTERVAL '1 day')
+        ORDER BY played_at DESC, id DESC
+        LIMIT 5000`,
+      [days],
+    );
+    const inputs: CollusionHandInput[] = handsRes.rows.map((r) => ({
+      roomId: r.room_id,
+      playedAt: new Date(r.played_at).getTime(),
+      players: Array.isArray(r.players)
+        ? (r.players as Array<{ userId?: unknown; name?: unknown; delta?: unknown }>)
+            .filter((p) => p && typeof p.userId === 'string')
+            .map((p) => ({
+              userId: String(p.userId),
+              name: typeof p.name === 'string' ? p.name : undefined,
+              delta: Number(p.delta ?? 0),
+            }))
+        : [],
+    }));
+    const { rows, criteria } = computeCollusionRisk(inputs, { minHands, minScore, days });
+    const ids = [...new Set(rows.flatMap((r) => [r.userIdA, r.userIdB]))];
+    if (ids.length > 0) {
+      const namesRes = await pool.query<{ id: string; display_name: string }>(
+        'SELECT id, display_name FROM users WHERE id = ANY($1::text[])',
+        [ids],
+      );
+      const nameMap = new Map(namesRes.rows.map((r) => [r.id, r.display_name]));
+      for (const row of rows) {
+        row.nameA = nameMap.get(row.userIdA) ?? row.nameA;
+        row.nameB = nameMap.get(row.userIdB) ?? row.nameB;
+      }
+    }
+    return { rows, criteria };
   });
 
   app.get('/api/admin/risk/devices', async (req) => {
@@ -1846,6 +2025,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const { id } = req.params as { id: string };
     const runtime = manager.getRuntime(id.toUpperCase());
     if (!runtime) throw new HttpError(404, '房间不存在或已关闭');
+    if (runtime.kind === 'tournament') throw new HttpError(409, '赛事牌桌请通过赛事管理操作');
     await manager.closeRoom(runtime, '房间已被管理员关闭');
     return { ok: true };
   });
@@ -1963,6 +2143,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     manager,
     points,
     bookings,
+    tournaments,
     pool,
     config,
     async listen(port = config.port, host = config.host) {
@@ -1974,6 +2155,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       return `http://${host}:${port}`;
     },
     async close() {
+      tournaments.stop();
       bookings.stop();
       manager.shutdown();
       await points.stopOnlineTracking();

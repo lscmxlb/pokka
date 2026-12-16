@@ -110,6 +110,8 @@ export interface RoomSummary {
   playerCount: number;
   hostId: string;
   hostName: string;
+  kind: 'cash' | 'tournament';
+  tournamentId: string | null;
   createdAt: number;
 }
 
@@ -202,6 +204,10 @@ export interface ClientTableState {
   autoNextAt: number | null;
   hostId: string;
   hostName: string;
+  kind: 'cash' | 'tournament';
+  tournamentId: string | null;
+  tournamentLevel: number | null;
+  nextBlindUpAt: number | null;
   players: ClientPlayer[];
   viewer: {
     playerId: string;
@@ -427,6 +433,94 @@ export interface AdminDashboard extends AdminOverview {
   trends: DashboardTrendPoint[];
 }
 
+export type TournamentType = 'sng' | 'mtt';
+export type TournamentStatus = 'registering' | 'running' | 'finished' | 'cancelled';
+export type TournamentEntryStatus = 'registered' | 'active' | 'eliminated' | 'finished' | 'refunded';
+
+export interface TournamentBlindLevel {
+  level: number;
+  smallBlind: number;
+  bigBlind: number;
+}
+
+export interface TournamentEntry {
+  tournamentId: string;
+  userId: string;
+  displayName: string;
+  status: TournamentEntryStatus;
+  rank: number | null;
+  prize: number;
+  registeredAt: number;
+  eliminatedAt: number | null;
+}
+
+export interface TournamentSummary {
+  id: string;
+  name: string;
+  type: TournamentType;
+  status: TournamentStatus;
+  buyIn: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  blindLevels: TournamentBlindLevel[];
+  blindLevelSec: number;
+  prizePercentages: number[];
+  prizePool: number;
+  startAt: number | null;
+  roomId: string | null;
+  entryCount: number;
+  registeredCount: number;
+  createdBy: string | null;
+  createdAt: number;
+  startedAt: number | null;
+  finishedAt: number | null;
+  myEntry: TournamentEntry | null;
+}
+
+export interface TournamentDetail extends TournamentSummary {
+  entries: TournamentEntry[];
+}
+
+export interface CreateTournamentRequest {
+  name: string;
+  type: TournamentType;
+  buyIn: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  blindLevels: TournamentBlindLevel[];
+  blindLevelSec: number;
+  prizePercentages?: number[];
+  startAt?: number | null;
+}
+
+export interface RiskCollusionFactors {
+  overlap: number;
+  opposite: number;
+  transfer: number;
+  direction: number;
+}
+
+export interface RiskCollusionRow {
+  userIdA: string;
+  nameA: string;
+  userIdB: string;
+  nameB: string;
+  sharedHands: number;
+  sharedRooms: number;
+  oppositeHands: number;
+  offsetChips: number;
+  overlapRate: number;
+  oppositeRate: number;
+  transferRate: number;
+  directionConsistency: number;
+  score: number;
+  flagged: boolean;
+  factors: RiskCollusionFactors;
+  lastPlayedAt: number;
+}
+
 export interface ServerToClientEvents {
   'lobby:rooms': (payload: { rooms: RoomSummary[] }) => void;
   'table:state': (payload: { state: ClientTableState }) => void;
@@ -435,6 +529,13 @@ export interface ServerToClientEvents {
   'table:toast': (payload: { message: string; kind: 'info' | 'success' | 'error' }) => void;
   'chat:message': (payload: ChatMessage) => void;
   'booking:reminder': (payload: { booking: RoomBooking; roomId: string; message: string }) => void;
+  'tournament:update': (payload: { tournamentId: string }) => void;
+  'tournament:finished': (payload: {
+    tournamentId: string;
+    name: string;
+    rank: number | null;
+    prize: number;
+  }) => void;
 }
 
 export interface ClientToServerEvents {

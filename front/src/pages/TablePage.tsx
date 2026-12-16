@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import type { ChatMessage, ClientTableState, RoomSummary } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
@@ -10,6 +10,14 @@ import { pushToast } from '../store/toast';
 import { Modal } from '../components/Modal';
 import { PlayingCard } from '../components/PlayingCard';
 import { Seat } from '../components/Seat';
+import {
+  detectTable3DCapability,
+  getSavedTableSkin,
+  saveTableSkin,
+  type TableSkin,
+} from '../lib/table3d';
+
+const Table3D = lazy(() => import('../components/Table3D'));
 
 function useNow(interval = 250): number {
   const [now, setNow] = useState(() => Date.now());
@@ -58,6 +66,36 @@ export function TablePage() {
   const [roomInfo, setRoomInfo] = useState<RoomSummary | null>(null);
   const [roomLoading, setRoomLoading] = useState(true);
   const [roomMissing, setRoomMissing] = useState(false);
+
+  const [skinCapability] = useState(() => detectTable3DCapability());
+  const [skinPref, setSkinPref] = useState<TableSkin | null>(() => getSavedTableSkin());
+  const [skinFallback, setSkinFallback] = useState<string | null>(null);
+  const use3D = skinCapability.supported && skinPref !== '2d' && !skinFallback;
+  const feltColors = {
+    felt: themeItem ? itemColor(themeItem, 'felt', '#0f3b2d') : '#0f3b2d',
+    feltDark: themeItem ? itemColor(themeItem, 'feltDark', '#0a2a20') : '#0a2a20',
+  };
+  const handle3DFallback = (reason: string) => {
+    setSkinFallback(reason);
+    setSkinPref('2d');
+    saveTableSkin('2d');
+    pushToast(reason, 'info', 6000);
+  };
+  const toggleSkin = () => {
+    if (!skinCapability.supported) {
+      pushToast(skinCapability.reason ?? '当前设备仅支持 2D 牌桌', 'info');
+      return;
+    }
+    if (use3D) {
+      setSkinFallback(null);
+      setSkinPref('2d');
+      saveTableSkin('2d');
+    } else {
+      setSkinFallback(null);
+      setSkinPref('3d');
+      saveTableSkin('3d');
+    }
+  };
 
   const [dismissedHand, setDismissedHand] = useState(0);
   const [chatOpen, setChatOpen] = useState(false);
@@ -112,6 +150,7 @@ export function TablePage() {
   const viewerId = viewer?.playerId ?? user?.id ?? null;
   const me = activeTable?.players.find((p) => p.id === viewerId) ?? null;
   const isHost = !!activeTable && user?.id === activeTable.hostId;
+  const isTournament = activeTable?.kind === 'tournament';
   const isActivePhase = !!activeTable && activeTable.phase !== 'waiting' && activeTable.phase !== 'showdown';
   const eligibleCount = activeTable
     ? activeTable.players.filter((p) => p.stack > 0 && !p.pendingLeave).length
@@ -259,7 +298,7 @@ export function TablePage() {
         room={roomInfo}
         loading={roomLoading}
         missing={roomMissing}
-        onBack={() => navigate('/')}
+        onBack={() => navigate(roomInfo?.kind === 'tournament' ? '/tournaments' : '/')}
       />
     );
   }
@@ -278,6 +317,9 @@ export function TablePage() {
 
   const autoNextSec = activeTable.autoNextAt
     ? Math.max(0, Math.ceil((activeTable.autoNextAt - serverNow) / 1000))
+    : 0;
+  const nextBlindSec = activeTable.nextBlindUpAt
+    ? Math.max(0, Math.ceil((activeTable.nextBlindUpAt - serverNow) / 1000))
     : 0;
   const resultVisible =
     activeTable.phase === 'showdown' &&
@@ -324,38 +366,63 @@ export function TablePage() {
     <div className="flex min-h-screen flex-col">
       <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[rgba(8,19,15,0.9)] backdrop-blur">
         <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:min-h-[54px]">
-          <button type="button" className="btn btn-ghost btn-sm" onClick={requestLeave}>
-            ← 返回大厅
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => {
+              if (isTournament) navigate('/tournaments');
+              else requestLeave();
+            }}
+          >
+            {isTournament ? '← 返回赛事' : '← 返回大厅'}
           </button>
           <div className="flex min-w-0 items-center gap-2">
             <span className="max-w-[160px] truncate text-sm font-semibold text-[var(--text-0)] sm:max-w-[260px] sm:text-base">
               {activeTable.roomName}
             </span>
             <span className="badge badge-gold font-mono tracking-wider">#{activeTable.roomId}</span>
+            {isTournament && <span className="badge badge-purple">锦标赛</span>}
           </div>
           <div className="hidden items-center gap-2 text-xs text-[var(--text-1)] lg:flex">
             <span>
               盲注 {formatChips(activeTable.smallBlind)}/{formatChips(activeTable.bigBlind)}
             </span>
+            {isTournament && activeTable.tournamentLevel && (
+              <span>· 第 {activeTable.tournamentLevel} 级</span>
+            )}
             <span>· 倒计时 {activeTable.turnTimeoutSec}s</span>
             <span>· 初始 {formatChips(activeTable.startingChips)}</span>
             {activeTable.handNumber > 0 && <span>· 第 {activeTable.handNumber} 手</span>}
+            {isTournament && activeTable.nextBlindUpAt && (
+              <span>· 升级倒计时 {nextBlindSec}s</span>
+            )}
           </div>
           <div className="ml-auto flex flex-wrap items-center gap-1.5">
-            <button type="button" className="btn btn-ghost btn-sm" onClick={copyInvite}>
-              复制邀请链接
+            <button
+              type="button"
+              className={`btn btn-sm ${use3D ? 'btn-gold-fill' : 'btn-ghost'}`}
+              onClick={toggleSkin}
+              title={skinCapability.supported ? '切换 2D / 3D 牌桌皮肤' : skinCapability.reason ?? ''}
+              data-testid="skin-toggle"
+            >
+              {skinCapability.supported ? (use3D ? '3D 牌桌 · 切至 2D' : '2D 牌桌 · 切至 3D') : '2D 兼容模式'}
             </button>
-            {canRebuy && (
+            {!isTournament && (
+              <button type="button" className="btn btn-ghost btn-sm" onClick={copyInvite}>
+                复制邀请链接
+              </button>
+            )}
+            {canRebuy && !isTournament && (
               <button type="button" className="btn btn-sm" onClick={handleRebuy}>
                 补码至 {formatChips(activeTable.startingChips)}
               </button>
             )}
-            {me && (
+            {me && !isTournament && (
               <button type="button" className="btn btn-sm" onClick={requestLeave}>
                 离桌
               </button>
             )}
-            {isHost && (
+            {isHost && !isTournament && (
               <button
                 type="button"
                 className="btn btn-danger btn-sm"
@@ -384,10 +451,76 @@ export function TablePage() {
             </div>
           )}
 
+          {isTournament && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-[rgba(155,123,255,0.4)] bg-[rgba(155,123,255,0.08)] px-4 py-2 text-xs text-[var(--text-1)]" data-testid="tournament-banner">
+              <span className="badge badge-purple">锦标赛进行中</span>
+              <span>
+                第 {activeTable.tournamentLevel ?? 1} 级盲注{' '}
+                <span className="font-semibold text-[var(--gold)]">
+                  {formatChips(activeTable.smallBlind)}/{formatChips(activeTable.bigBlind)}
+                </span>
+              </span>
+              {activeTable.nextBlindUpAt && (
+                <span>下一级倒计时 {nextBlindSec} 秒（下一手生效）</span>
+              )}
+              <span>不可补码 / 不可主动离桌，淘汰后按名次结算奖励</span>
+            </div>
+          )}
+
           <div
             className="relative mx-auto w-full max-w-[980px] select-none"
             style={{ aspectRatio: '16 / 9', minHeight: 380 }}
           >
+            {use3D ? (
+              <>
+                <div className="absolute inset-0 overflow-hidden rounded-[28px]">
+                  <Suspense
+                    fallback={
+                      <div className="flex h-full items-center justify-center text-xs text-[var(--text-2)]">
+                        正在加载 3D 牌桌…
+                      </div>
+                    }
+                  >
+                    <Table3D
+                      state={activeTable}
+                      felt={feltColors.felt}
+                      feltDark={feltColors.feltDark}
+                      onFallback={handle3DFallback}
+                    />
+                  </Suspense>
+                </div>
+                {activeTable.phase === 'waiting' ? (
+                  <div className="pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 px-6 text-center">
+                    <span className="logo-mark !h-10 !w-10 !text-xl opacity-80">♠</span>
+                    <div className="text-sm font-semibold tracking-[0.14em] text-[#cfe3d7]">
+                      POKER HALL
+                    </div>
+                    <div className="text-xs text-[rgba(207,227,215,0.78)]">
+                      {eligibleCount >= 2
+                        ? '等待开始牌局'
+                        : isTournament
+                          ? '等待下一手牌局'
+                          : `等待玩家入座（${activeTable.players.length}/${activeTable.maxPlayers}）`}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[rgba(212,168,83,0.38)] bg-[rgba(6,18,13,0.72)] px-3 py-1 text-[11px] text-[#f0d9a6] backdrop-blur">
+                    <span className="badge badge-gold !px-2 !py-0">
+                      {PHASE_LABEL[activeTable.phase] ?? activeTable.phase}
+                    </span>
+                    <span>第 {activeTable.handNumber} 手</span>
+                    <span>
+                      底池 <span className="font-semibold text-[var(--text-0)]">{formatChips(activeTable.pot)}</span>
+                    </span>
+                    {activeTable.currentBet > 0 && activeTable.phase !== 'showdown' && (
+                      <span className="hidden sm:inline">
+                        当前下注 {formatChips(activeTable.currentBet)}
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
+            ) : (
             <div className="felt-rail absolute inset-x-[7%] inset-y-[13%]">
               <div className="felt h-full w-full" style={feltStyle}>
                 <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
@@ -445,6 +578,7 @@ export function TablePage() {
                 </div>
               </div>
             </div>
+            )}
 
             {Array.from({ length: activeTable.maxPlayers }, (_, i) => i)
               .filter((i) => !occupiedSeats.has(i))
@@ -701,7 +835,7 @@ export function TablePage() {
                     ? '至少需要 2 名有筹码的玩家入座后开始牌局。'
                     : '入座后即可参与牌局。'}
                 </div>
-                {me && (
+                {me && !isTournament && (
                   <button
                     type="button"
                     className="btn btn-gold-fill btn-lg min-w-[150px]"
@@ -986,6 +1120,7 @@ function JoinPanel({
   }
 
   const isHost = user?.id === room.hostId;
+  const isTournament = room.kind === 'tournament';
   const full = room.playerCount >= room.maxPlayers;
   const badge = phaseBadge(room.phase);
   const activePhase = room.phase !== 'waiting' && room.phase !== 'showdown';
@@ -993,22 +1128,28 @@ function JoinPanel({
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (!Number.isInteger(buyIn) || buyIn < room.bigBlind || buyIn > room.startingChips) {
-      setError(
-        `带入筹码需为 ${formatChips(room.bigBlind)} ~ ${formatChips(room.startingChips)} 的整数`,
-      );
-      return;
-    }
-    if (room.isPrivate && !isHost && password.length > 0 && password.length < 4) {
-      setError('房间密码错误');
-      return;
+    if (!isTournament) {
+      if (!Number.isInteger(buyIn) || buyIn < room.bigBlind || buyIn > room.startingChips) {
+        setError(
+          `带入筹码需为 ${formatChips(room.bigBlind)} ~ ${formatChips(room.startingChips)} 的整数`,
+        );
+        return;
+      }
+      if (room.isPrivate && !isHost && password.length > 0 && password.length < 4) {
+        setError('房间密码错误');
+        return;
+      }
     }
     setBusy(true);
-    const res = await useTableStore.getState().joinRoom({
-      roomId: room.id,
-      buyIn,
-      password: room.isPrivate && !isHost && password ? password : undefined,
-    });
+    const res = await useTableStore.getState().joinRoom(
+      isTournament
+        ? { roomId: room.id }
+        : {
+            roomId: room.id,
+            buyIn,
+            password: room.isPrivate && !isHost && password ? password : undefined,
+          },
+    );
     setBusy(false);
     if (!res.ok) setError(res.error ?? '入座失败，请稍后重试');
   };
@@ -1045,14 +1186,24 @@ function JoinPanel({
               <InfoTile label="初始筹码" value={formatChips(room.startingChips)} />
               <InfoTile label="已入座" value={`${room.playerCount} / ${room.maxPlayers}`} />
               <InfoTile label="行动倒计时" value={`${room.turnTimeoutSec} 秒`} />
-              <InfoTile label="补码" value={room.allowRebuy ? '允许（牌局间隙）' : '不允许'} />
-              <InfoTile label="房间类型" value={room.isPrivate ? '私密房间' : '公开房间'} />
+              <InfoTile label="补码" value={isTournament ? '锦标赛不允许补码' : room.allowRebuy ? '允许（牌局间隙）' : '不允许'} />
+              <InfoTile label="房间类型" value={isTournament ? '锦标赛牌桌' : room.isPrivate ? '私密房间' : '公开房间'} />
             </div>
 
             <div className="mt-5 rounded-xl border border-white/[0.06] bg-black/20 p-3.5 text-xs leading-6 text-[var(--text-2)]">
-              <div>· 买入筹码将从钱包余额中扣除，离桌时按桌上剩余筹码自动结算返还。</div>
-              <div>· 服务端权威规则，行动超时自动过牌或弃牌，连续 3 次超时自动离座。</div>
-              <div>· 本平台仅使用虚拟筹码，禁止任何形式的真钱交易。</div>
+              {isTournament ? (
+                <>
+                  <div>· 报名费已在报名时扣除，开赛后参赛玩家自动入座，点击进入即可恢复牌局。</div>
+                  <div>· 锦标赛不可补码、不可主动离桌，淘汰后按名次自动结算奖励。</div>
+                  <div>· 本平台仅使用虚拟筹码，禁止任何形式的真钱交易。</div>
+                </>
+              ) : (
+                <>
+                  <div>· 买入筹码将从钱包余额中扣除，离桌时按桌上剩余筹码自动结算返还。</div>
+                  <div>· 服务端权威规则，行动超时自动过牌或弃牌，连续 3 次超时自动离座。</div>
+                  <div>· 本平台仅使用虚拟筹码，禁止任何形式的真钱交易。</div>
+                </>
+              )}
             </div>
           </div>
 
@@ -1073,13 +1224,15 @@ function JoinPanel({
                 当前牌局正在进行中。现在入座后，将从下一手牌开始参与。
               </div>
             )}
-            {full && (
+            {full && !isTournament && (
               <div className="mt-3 rounded-lg border border-[rgba(224,108,95,0.4)] bg-[rgba(224,108,95,0.08)] px-3 py-2 text-xs text-[var(--danger)]">
                 牌桌已满（{room.maxPlayers}/{room.maxPlayers}），暂时无法入座。
               </div>
             )}
 
             <form onSubmit={submit} className="mt-4 space-y-4">
+              {!isTournament && (
+              <>
               <div>
                 <label className="label" htmlFor="join-buyin">
                   带入筹码（{formatChips(room.bigBlind)} ~ {formatChips(room.startingChips)}）
@@ -1129,15 +1282,30 @@ function JoinPanel({
                   你是房主，进入私密房间无需密码。
                 </div>
               )}
+              </>
+              )}
+              {isTournament && (
+                <div className="rounded-lg border border-[rgba(155,123,255,0.35)] bg-[rgba(155,123,255,0.08)] px-3 py-2 text-xs leading-5 text-[var(--text-1)]">
+                  赛事已开始，系统已为参赛玩家分配座位与初始筹码。非参赛玩家无法入座。
+                </div>
+              )}
 
               {error && <div className="field-error">{error}</div>}
 
               <button
                 type="submit"
                 className="btn btn-gold-fill btn-lg w-full"
-                disabled={busy || full}
+                disabled={busy || (!isTournament && full)}
               >
-                {busy ? '正在入座…' : full ? '牌桌已满' : `入座并带入 ${formatChips(buyIn)} 筹码`}
+                {busy
+                  ? isTournament
+                    ? '正在进入…'
+                    : '正在入座…'
+                  : isTournament
+                    ? '进入赛事牌桌'
+                    : full
+                      ? '牌桌已满'
+                      : `入座并带入 ${formatChips(buyIn)} 筹码`}
               </button>
             </form>
           </div>

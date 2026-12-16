@@ -58,6 +58,9 @@ export const REASON_LABEL: Record<string, string> = {
   cash_out: '离桌结算',
   refund: '退款',
   admin_adjust: '管理调整',
+  tournament_buyin: '赛事报名',
+  tournament_refund: '赛事退款',
+  tournament_prize: '赛事奖励',
 };
 
 export function reasonLabel(reason: string): string {

@@ -40,6 +40,7 @@ interface TableStore {
   kickedNotice: string | null;
   joinInfo: JoinInfo | null;
   bookingReminder: BookingReminder | null;
+  tournamentVersion: number;
   connect: (token: string) => void;
   disconnect: () => void;
   joinRoom: (payload: JoinInfo) => Promise<AckResult>;
@@ -84,6 +85,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
   kickedNotice: null,
   joinInfo: null,
   bookingReminder: null,
+  tournamentVersion: 0,
 
   connect: (token) => {
     const existing = get().socket;
@@ -133,6 +135,19 @@ export const useTableStore = create<TableStore>((set, get) => ({
     socket.on('booking:reminder', (payload) => {
       pushToast(payload.message, 'success', 8000);
       set({ bookingReminder: payload });
+    });
+    socket.on('tournament:update', () => {
+      set((s) => ({ tournamentVersion: s.tournamentVersion + 1 }));
+    });
+    socket.on('tournament:finished', (payload) => {
+      const detail =
+        payload.rank === 1
+          ? `夺冠！奖励 ${payload.prize} 筹码`
+          : payload.prize > 0
+            ? `第 ${payload.rank} 名，奖励 ${payload.prize} 筹码`
+            : `第 ${payload.rank} 名`;
+      pushToast(`赛事「${payload.name}」结束：你获得${detail}`, payload.rank === 1 ? 'success' : 'info', 8000);
+      set((s) => ({ tournamentVersion: s.tournamentVersion + 1 }));
     });
 
     set({ socket, token, connected: socket.connected });

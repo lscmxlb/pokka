@@ -23,6 +23,8 @@ export interface Config {
   onlineTickMs: number;
   maxDevicesPerUser: number;
   bookingTickMs: number;
+  tournamentTickMs: number;
+  tournamentFinishDelayMs: number;
 }
 
 function parseBool(v: string | undefined, fallback: boolean): boolean {
@@ -54,6 +56,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     onlineTickMs: Number(process.env.ONLINE_TICK_MS ?? 15000),
     maxDevicesPerUser: Number(process.env.MAX_DEVICES_PER_USER ?? 5),
     bookingTickMs: Number(process.env.BOOKING_TICK_MS ?? 5000),
+    tournamentTickMs: Number(process.env.TOURNAMENT_TICK_MS ?? 1000),
+    tournamentFinishDelayMs: Number(process.env.TOURNAMENT_FINISH_DELAY_MS ?? 8000),
   };
   return { ...config, ...overrides };
 }
