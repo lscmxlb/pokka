@@ -1,8 +1,9 @@
-# 接口与实时协议（PROTOCOL）v1.2
+# 接口与实时协议（PROTOCOL）v1.3
 
 ## 1. 通用
 - Base URL：`/api`（开发环境 Vite 代理到后端 `http://127.0.0.1:4000`）。
 - 鉴权：`Authorization: Bearer <JWT>`；JWT 载荷 `{ sub: userId, role, name }`，默认 7 天有效。
+- 登录设备标识（已注册用户）：登录请求与 Socket 握手可携带客户端生成的 `X-Device-Id` 请求头 / `auth.deviceId`，格式 `^[A-Za-z0-9_-]{8,100}$`。服务端在注册用户 `verify-otp` 成功前与 Socket 鉴权时记录设备；同一用户已登记设备数达到 `MAX_DEVICES_PER_USER`（默认 5）且为新设备时返回 403「登录设备数已达上限（N 台），请联系管理员解绑旧设备后再试」。游客及未携带设备标识的请求不做设备限制。
 - 错误响应：`{ "error": "中文错误信息" }`，HTTP 状态码 400/401/403/404/409/429/500。
 - 时间均为毫秒时间戳（UTC）。
 
@@ -19,6 +20,11 @@
 
 `identifier` 规则：含 `@` 视为邮箱，否则须为 5–20 位数字手机号。
 
+### 公开配置
+| 方法 | 路径 | 响应 |
+|---|---|---|
+| GET | `/api/settings` | `{announcement: {text, enabled}, activities: Activity[]}`，无需登录；仅返回启用且处于生效时间窗口内的活动（最多 10 条） |
+
 ### 钱包
 | 方法 | 路径 | 响应 |
 |---|---|---|
@@ -33,6 +39,40 @@
 | DELETE | `/api/rooms/:id` | - | `{ok}`（房主或管理员） |
 
 `RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, hostName, createdAt}`
+
+### 订房预约（需登录）
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/api/bookings` | - | `{bookings: RoomBooking[]}`（我的预约，按开始时间倒序，最多 50 条） |
+| POST | `/api/bookings` | `{title, smallBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy?, isPrivate?, startAt, endAt}` | `{booking: RoomBooking}` |
+| DELETE | `/api/bookings/:id` | - | `{booking: RoomBooking}`（仅待开始，本人或管理员；状态置为 `cancelled`） |
+
+预约校验：`title` 1–30 字；`smallBlind` 1–5000（大盲 = 2×小盲）；`startingChips` 200–200000 且 ≥20×大盲；`maxPlayers` 2–10；`turnTimeoutSec` 10–180；`startAt` 不早于当前时间 60 秒以上且不超过当前时间 7 天；时长 10 分钟–4 小时；同一用户 `scheduled` 预约时间重叠返回 409；待开始预约最多 20 条。到点由后台定时任务创建牌桌并将状态置为 `started`、写入 `roomId`；超过结束时间未开始置为 `expired`；用户不存在/被封禁自动 `cancelled`。
+
+`RoomBooking`: `{id, userId, userName?, title, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, startAt, endAt, status: 'scheduled'|'started'|'cancelled'|'expired', roomId, remindedAt, createdAt}`。
+
+### 俱乐部 / 房间群组（需登录）
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| GET | `/api/clubs` | - | `{clubs: ClubSummary[]}`（我加入的俱乐部，含 `myRole`） |
+| POST | `/api/clubs` | `{name, description?}` | `{club: ClubSummary}`（名称 1–30 字、简介 ≤200 字；单用户最多创建 10 个） |
+| POST | `/api/clubs/join` | `{code}` | `{club: ClubSummary}`（邀请码大小写不敏感；无效 404、重复 409、满 200 人 409） |
+| GET | `/api/clubs/:id` | - | `ClubDetail`（仅成员；非成员 403） |
+| PATCH | `/api/clubs/:id` | `{name?, description?}` | `{club: ClubSummary}`（仅所有者） |
+| DELETE | `/api/clubs/:id` | - | `{ok: true}`（仅所有者，解散） |
+| PATCH | `/api/clubs/:id/members/:userId` | `{role: 'admin'\|'member'}` | `{ok: true, role}`（仅所有者；不可修改所有者） |
+| DELETE | `/api/clubs/:id/members/:userId` | - | `{ok: true}`（所有者可移除除自己外任意成员；管理员仅可移除普通成员） |
+| POST | `/api/clubs/:id/leave` | - | `{ok: true}`（所有者不可退出，返回 400） |
+
+`ClubSummary`: `{id, name, description, ownerId, ownerName, inviteCode: string|null, memberCount, myRole: 'owner'|'admin'|'member'|null, createdAt}`；`inviteCode` 仅所有者/管理员可见，其他情况为 `null`。`ClubDetail`: `{club, members: ClubMemberInfo[], rankings: ClubRankingEntry[]}`，成员按角色/加入时间排序，排行按积分降序、等级降序、加入时间升序、用户 ID 升序稳定排序。
+
+### 玩家举报与反馈（需登录）
+| 方法 | 路径 | 请求 | 响应 |
+|---|---|---|---|
+| POST | `/api/reports` | `{targetType: 'user'\|'room'\|'hand'\|'other', targetId?, reason, description?}` | `{report: ReportItem}` |
+| GET | `/api/reports/mine` | - | `{reports: ReportItem[]}`（最近 100 条） |
+
+校验：`targetType` 为 `other` 以外时 `targetId` 必填（≤64 字）；`reason` 1–100 字；`description` ≤500 字；单用户 `open` 举报最多 20 条。`ReportItem`: `{id, reporterId, reporterName, targetType, targetId, reason, description, status: 'open'|'resolved'|'rejected', adminNote, handledById, handledByName, createdAt, handledAt}`。
 
 ### 历史与统计
 | 方法 | 路径 | 响应 |
@@ -65,6 +105,16 @@
 | 方法 | 路径 | 说明 |
 |---|---|---|
 | GET | `/api/admin/overview` | `{users, guests, rooms, hands, onlineSockets}` |
+| GET | `/api/admin/dashboard` | `AdminDashboard`：在 overview 基础上增加 `{clubs, scheduledBookings, openReports, activities, trends: [{date:'YYYY-MM-DD', newUsers, hands, pointsDelta, walletVolume}]}`（近 7 日含今日，按日期升序） |
+| GET | `/api/admin/bookings` | `{bookings: RoomBooking[]}`（全部预约含 `userName`，按开始时间倒序，最多 200 条） |
+| GET | `/api/admin/reports?status=open\|resolved\|rejected` | `{reports: ReportItem[]}`（最多 200 条，待处理优先） |
+| PATCH | `/api/admin/reports/:id` | `{status: 'resolved'\|'rejected', adminNote?}`（备注 ≤300 字）→ `{report: ReportItem}`，记录处理管理员与时间 |
+| GET/POST `/api/admin/activities` | GET 列表 / POST `{title, description?, enabled?, startAt?, endAt?}` → `{activity: Activity}`（标题 1–40 字、描述 ≤300 字；同时提供起止时间时结束须晚于开始） |
+| PUT/DELETE `/api/admin/activities/:id` | PUT 同 POST 请求体 → `{activity}`；DELETE → `{ok: true}` |
+| GET | `/api/admin/risk/same-table?days=30&minHands=5` | `{rows: RiskSameTableRow[], criteria: {days, minHands}}`：`days` 1–180、`minHands` 1–500；`RiskSameTableRow = {userIdA, nameA, userIdB, nameB, sharedHands, sharedRooms, lastPlayedAt}`（无向玩家对，最多 100 行） |
+| GET | `/api/admin/risk/win-rates?days=30&minHands=10` | `{rows: RiskWinRateRow[], criteria: {days, minHands, abnormalWinRate: 0.65}}`；`RiskWinRateRow = {userId, displayName, handsPlayed, handsWon, winRate, netChips, biggestWin, abnormal}`，`handsPlayed >= minHands && winRate >= 0.65` 时 `abnormal = true` |
+| GET | `/api/admin/risk/devices` | `{devices: LoginDevice[], limitPerUser}`；`LoginDevice = {userId, userName, deviceId, userAgent, firstSeenAt, lastSeenAt}`（最多 300 条） |
+| DELETE | `/api/admin/risk/devices/:userId` | 解绑该用户全部设备 → `{ok: true, removed}` |
 | GET | `/api/admin/users?search=` | 用户列表 |
 | POST | `/api/admin/users/:id/ban` / `unban` | 封禁/解封并断开在线连接 |
 | GET | `/api/admin/rooms` | 全部房间含状态 |
@@ -81,7 +131,7 @@
 
 ## 3. 实时协议（Socket.IO）
 
-连接：`io('/', { auth: { token } })`（游客/已登录均需 token）。
+连接：`io('/', { auth: { token, deviceId? } })`（游客/已登录均需 token；已注册用户可附带设备标识 `deviceId`，超出设备上限时握手拒绝并返回错误信息）。
 房间广播组：`lobby`（所有连接）、`room:<roomId>`（牌桌内）。
 
 ### 客户端 → 服务端
@@ -103,6 +153,7 @@
 | `table:error` | `{message}` | 操作失败提示 |
 | `table:toast` | `{message, kind}` | 轻量通知（入座、离桌、买入等） |
 | `chat:message` | `{id, userId, name, text, at}` | 牌桌消息 |
+| `booking:reminder` | `{booking: RoomBooking, roomId: string, message: string}` | 仅推送给预约玩家：到点已自动创建牌桌，客户端显示提醒横幅/提示并可进入房间 |
 
 ### `ClientTableState`
 ```ts
@@ -132,6 +183,12 @@
 }
 ```
 
+### P1 协议类型摘要
+- `Activity`: `{id, title, description, enabled, startAt: number|null, endAt: number|null, active, createdAt}`（`active` 表示启用且当前处于时间窗口内）。
+- `ClubMemberInfo`: `{userId, displayName, avatar, level, levelName, points, role, joinedAt}`；`ClubRankingEntry`: `{rank, userId, displayName, avatar, level, levelName, points, role}`。
+- `DashboardTrendPoint`: `{date, newUsers, hands, pointsDelta, walletVolume}`；`AdminDashboard` 扩展 `AdminOverview`。
+- 客户端列表渲染数据（道具样式、活动、预约、举报、风控结果）均由接口下发，不硬编码业务标识。
+
 ## 4. 行动金额约定
 - `raise.to` 为**本轮街的目标总下注额**（非增量）：例如当前下注 100，最小加注到 200，则 `to=200`。
 - 若 `to` 超过玩家「当前下注 + 剩余筹码」，按全下处理（服务端钳制）；若不足最小加注且非全下，返回错误。
@@ -140,3 +197,6 @@
 ## 5. 错误语义（关键）
 - 牌桌内所有操作（含 AFK 踢出、管理员关桌）必须保证客户端收到明确终态消息（`table:kicked`）或最新 `table:state`，不允许出现“客户端仍显示旧操作栏但服务端已移除玩家”的冻结状态。
 - 重连后 `table:join` 幂等：若用户已在房内，直接回传当前 `table:state`，不重复扣款。
+- 预约到点创建牌桌后必须向预约玩家推送 `booking:reminder`（含 `roomId` 与 `message`）；若更新预约状态失败则关闭刚创建的牌桌。
+- 公开配置 `GET /api/settings` 仅暴露公告与生效活动；其余 `/api/*` 除健康检查与认证接口外均需有效 JWT。
+- 俱乐部/举报/预约接口的越权与状态冲突分别返回 403/404/409；设备超限返回 403。

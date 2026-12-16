@@ -13,11 +13,32 @@ interface ApiOptions {
   body?: unknown;
 }
 
+const DEVICE_ID_KEY = 'poker_device_id';
+const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,100}$/;
+
+export function getDeviceId(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_KEY);
+    if (existing && DEVICE_ID_RE.test(existing)) return existing;
+    const generated =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `dev-${Date.now()}-${Math.random().toString(36).slice(2, 12)}`;
+    window.localStorage.setItem(DEVICE_ID_KEY, generated);
+    return generated;
+  } catch {
+    return '';
+  }
+}
+
 export async function api<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const token = useAuthStore.getState().token;
   const headers: Record<string, string> = {};
   if (token) headers.Authorization = `Bearer ${token}`;
   if (options.body !== undefined) headers['Content-Type'] = 'application/json';
+  const deviceId = getDeviceId();
+  if (deviceId) headers['X-Device-Id'] = deviceId;
 
   const res = await fetch(`/api${path}`, {
     method: options.method ?? 'GET',

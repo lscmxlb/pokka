@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type {
-  AdminOverview,
+  AdminDashboard,
   AdminUserRow,
   HandDetail,
   RoomSummary,
@@ -18,15 +18,26 @@ import { Modal } from '../components/Modal';
 import { CardsRow } from '../components/PlayingCard';
 import { HandDetailView } from '../components/HandDetailView';
 import { AdminItemsTab, AdminPointsTab, AdminRankingsTab } from './AdminGrowthTabs';
+import {
+  AdminActivitiesTab,
+  AdminBookingsTab,
+  AdminReportsTab,
+  AdminRiskTab,
+  AdminTrendChart,
+} from './AdminOpsTabs';
 
 const TABS = [
-  { key: 'overview', label: '概览' },
+  { key: 'overview', label: '数据看板' },
   { key: 'users', label: '用户' },
   { key: 'rooms', label: '房间' },
   { key: 'hands', label: '手牌' },
   { key: 'points', label: '积分等级' },
   { key: 'items', label: '道具' },
   { key: 'rankings', label: '排行榜' },
+  { key: 'bookings', label: '预约' },
+  { key: 'reports', label: '举报工单' },
+  { key: 'activities', label: '运营活动' },
+  { key: 'risk', label: '风控' },
   { key: 'settings', label: '配置' },
 ] as const;
 
@@ -56,7 +67,7 @@ export function AdminPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-[0.04em]">管理后台</h1>
           <p className="mt-1 text-sm text-[var(--text-1)]">
-            平台运行概览、用户封禁、房间监管、手牌审计、积分等级、道具、排行榜与公告配置。
+            平台数据看板、用户封禁、房间监管、手牌审计、积分等级、道具、排行榜、预约、举报工单、运营活动、风控与公告配置。
           </p>
         </div>
         <span className="badge badge-purple">管理员：{user.displayName}</span>
@@ -86,19 +97,23 @@ export function AdminPage() {
       {tab === 'points' && <AdminPointsTab />}
       {tab === 'items' && <AdminItemsTab />}
       {tab === 'rankings' && <AdminRankingsTab />}
+      {tab === 'bookings' && <AdminBookingsTab />}
+      {tab === 'reports' && <AdminReportsTab />}
+      {tab === 'activities' && <AdminActivitiesTab />}
+      {tab === 'risk' && <AdminRiskTab />}
       {tab === 'settings' && <SettingsTab />}
     </main>
   );
 }
 
 function OverviewTab() {
-  const [data, setData] = useState<AdminOverview | null>(null);
+  const [data, setData] = useState<AdminDashboard | null>(null);
   const [loading, setLoading] = useState(true);
 
   const load = async () => {
     setLoading(true);
     try {
-      setData(await api<AdminOverview>('/admin/overview'));
+      setData(await api<AdminDashboard>('/admin/dashboard'));
     } catch (err) {
       pushToast(errorMessage(err), 'error');
     } finally {
@@ -115,12 +130,16 @@ function OverviewTab() {
     { label: '开放房间', value: data?.rooms, hint: '当前内存中的活跃房间' },
     { label: '已完成手牌', value: data?.hands, hint: '已结算并入库的手数' },
     { label: '在线连接', value: data?.onlineSockets, hint: 'Socket.IO 实时连接数' },
+    { label: '俱乐部数量', value: data?.clubs, hint: '已创建的俱乐部总数' },
+    { label: '待开始预约', value: data?.scheduledBookings, hint: '尚未到点的订房预约' },
+    { label: '待处理举报', value: data?.openReports, hint: '等待管理员处理的举报工单' },
+    { label: '生效活动', value: data?.activities, hint: '当前启用且在有效期内的活动' },
   ];
 
   return (
     <div className="space-y-4">
       <div className="flex items-center justify-between">
-        <span className="text-sm text-[var(--text-2)]">实时概览数据</span>
+        <span className="text-sm text-[var(--text-2)]">实时数据看板与近 7 日趋势</span>
         <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
           {loading ? '刷新中…' : '刷新数据'}
         </button>
@@ -136,10 +155,12 @@ function OverviewTab() {
           </div>
         ))}
       </div>
+      <AdminTrendChart trends={data?.trends ?? []} />
       <div className="panel p-5 text-xs leading-6 text-[var(--text-2)]">
         <div>· 封禁用户会立即断开其在线连接并被移出当前牌桌；解封后可重新登录。</div>
         <div>· 强制关闭房间会自动结算并返还房内所有玩家的剩余筹码。</div>
         <div>· 公告配置保存后，玩家刷新大厅或重新进入时即可看到最新公告。</div>
+        <div>· 趋势数据按服务器数据库日期统计最近 7 天，钱包流水为每日绝对变动之和。</div>
       </div>
     </div>
   );

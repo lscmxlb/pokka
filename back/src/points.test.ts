@@ -45,7 +45,8 @@ let clients: TestClient[] = [];
 async function resetWorld(): Promise<void> {
   await pool.query(
     `TRUNCATE points_ledger, online_daily, user_items, items, hand_participants, hands,
-              wallet_ledger, otp_codes, user_stats, rooms, users RESTART IDENTITY CASCADE`,
+              wallet_ledger, otp_codes, user_stats, rooms, room_bookings, club_members, clubs,
+              login_devices, reports, activities, users RESTART IDENTITY CASCADE`,
   );
   await pool.query('DELETE FROM levels');
   for (const lv of DEFAULT_LEVELS) {

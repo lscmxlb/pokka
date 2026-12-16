@@ -21,6 +21,8 @@ export interface Config {
   afkTimeoutLimit: number;
   chatMinIntervalMs: number;
   onlineTickMs: number;
+  maxDevicesPerUser: number;
+  bookingTickMs: number;
 }
 
 function parseBool(v: string | undefined, fallback: boolean): boolean {
@@ -50,6 +52,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     afkTimeoutLimit: Number(process.env.AFK_TIMEOUT_LIMIT ?? 3),
     chatMinIntervalMs: Number(process.env.CHAT_MIN_INTERVAL_MS ?? 800),
     onlineTickMs: Number(process.env.ONLINE_TICK_MS ?? 15000),
+    maxDevicesPerUser: Number(process.env.MAX_DEVICES_PER_USER ?? 5),
+    bookingTickMs: Number(process.env.BOOKING_TICK_MS ?? 5000),
   };
   return { ...config, ...overrides };
 }

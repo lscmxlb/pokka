@@ -230,6 +230,11 @@ h3 {
   border-color: rgba(185, 162, 242, 0.35);
   background: rgba(185, 162, 242, 0.1);
 }
+.badge-blue {
+  color: #8fd3ff;
+  border-color: rgba(143, 211, 255, 0.35);
+  background: rgba(143, 211, 255, 0.1);
+}
 
 /* ---------- Playing cards ---------- */
 .pcard {

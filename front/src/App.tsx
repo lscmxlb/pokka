@@ -13,6 +13,7 @@ import { HistoryPage } from './pages/HistoryPage';
 import { ProfilePage } from './pages/ProfilePage';
 import { RankingsPage } from './pages/RankingsPage';
 import { ItemsPage } from './pages/ItemsPage';
+import { ClubsPage } from './pages/ClubsPage';
 import { AdminPage } from './pages/AdminPage';
 
 function RequireAuth({ children }: { children: ReactNode }) {
@@ -68,6 +69,7 @@ export default function App() {
           <Route path="/profile" element={<ProfilePage />} />
           <Route path="/rankings" element={<RankingsPage />} />
           <Route path="/items" element={<ItemsPage />} />
+          <Route path="/clubs" element={<ClubsPage />} />
           <Route path="/admin" element={<AdminPage />} />
         </Route>
         <Route

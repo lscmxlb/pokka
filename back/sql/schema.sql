@@ -167,3 +167,79 @@ ON CONFLICT (id) DO NOTHING;
 INSERT INTO app_settings (key, value)
 VALUES ('points_rules', '{"handWinPointsPer100":20,"handLossPointsPer100":10,"onlinePointsPerMinute":2,"onlineDailyCapMinutes":120}'::jsonb)
 ON CONFLICT (key) DO NOTHING;
+
+-- ============ P1 (v1.3): Bookings / Clubs / Devices / Reports / Activities ============
+
+CREATE TABLE IF NOT EXISTS room_bookings (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  title TEXT NOT NULL,
+  small_blind INTEGER NOT NULL,
+  big_blind INTEGER NOT NULL,
+  starting_chips INTEGER NOT NULL,
+  max_players INTEGER NOT NULL,
+  turn_timeout_sec INTEGER NOT NULL,
+  allow_rebuy BOOLEAN NOT NULL DEFAULT TRUE,
+  is_private BOOLEAN NOT NULL DEFAULT FALSE,
+  start_at TIMESTAMPTZ NOT NULL,
+  end_at TIMESTAMPTZ NOT NULL,
+  status TEXT NOT NULL DEFAULT 'scheduled' CHECK (status IN ('scheduled', 'started', 'cancelled', 'expired')),
+  room_id TEXT,
+  reminded_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_room_bookings_user ON room_bookings (user_id, start_at DESC);
+CREATE INDEX IF NOT EXISTS idx_room_bookings_due ON room_bookings (status, start_at);
+
+CREATE TABLE IF NOT EXISTS clubs (
+  id TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  owner_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  invite_code TEXT NOT NULL UNIQUE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE IF NOT EXISTS club_members (
+  club_id TEXT NOT NULL REFERENCES clubs(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  role TEXT NOT NULL DEFAULT 'member' CHECK (role IN ('owner', 'admin', 'member')),
+  joined_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (club_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_club_members_user ON club_members (user_id);
+
+CREATE TABLE IF NOT EXISTS login_devices (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  user_agent TEXT NOT NULL DEFAULT '',
+  first_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  last_seen_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (user_id, device_id)
+);
+
+CREATE TABLE IF NOT EXISTS reports (
+  id TEXT PRIMARY KEY,
+  reporter_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  target_type TEXT NOT NULL CHECK (target_type IN ('user', 'room', 'hand', 'other')),
+  target_id TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'resolved', 'rejected')),
+  admin_note TEXT NOT NULL DEFAULT '',
+  handled_by TEXT REFERENCES users(id) ON DELETE SET NULL,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  handled_at TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_reports_status ON reports (status, created_at DESC);
+CREATE INDEX IF NOT EXISTS idx_reports_reporter ON reports (reporter_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS activities (
+  id TEXT PRIMARY KEY,
+  title TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  enabled BOOLEAN NOT NULL DEFAULT TRUE,
+  start_at TIMESTAMPTZ,
+  end_at TIMESTAMPTZ,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

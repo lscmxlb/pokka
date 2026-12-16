@@ -4,9 +4,11 @@ import type {
   ChatMessage,
   ClientTableState,
   ClientToServerEvents,
+  RoomBooking,
   RoomSummary,
   ServerToClientEvents,
 } from '@poker/protocol';
+import { getDeviceId } from '../lib/api';
 import { pushToast } from './toast';
 
 type PokerSocket = Socket<ServerToClientEvents, ClientToServerEvents>;
@@ -22,6 +24,12 @@ interface AckResult {
   error?: string;
 }
 
+export interface BookingReminder {
+  booking: RoomBooking;
+  roomId: string;
+  message: string;
+}
+
 interface TableStore {
   socket: PokerSocket | null;
   token: string | null;
@@ -31,6 +39,7 @@ interface TableStore {
   chats: ChatMessage[];
   kickedNotice: string | null;
   joinInfo: JoinInfo | null;
+  bookingReminder: BookingReminder | null;
   connect: (token: string) => void;
   disconnect: () => void;
   joinRoom: (payload: JoinInfo) => Promise<AckResult>;
@@ -40,6 +49,7 @@ interface TableStore {
   rebuy: () => Promise<AckResult>;
   sendChat: (text: string) => Promise<AckResult>;
   clearKicked: () => void;
+  clearBookingReminder: () => void;
 }
 
 function emitAck<E extends keyof ClientToServerEvents>(
@@ -73,6 +83,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
   chats: [],
   kickedNotice: null,
   joinInfo: null,
+  bookingReminder: null,
 
   connect: (token) => {
     const existing = get().socket;
@@ -80,7 +91,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
     if (existing) get().disconnect();
 
     const socket: PokerSocket = io('/', {
-      auth: { token },
+      auth: { token, deviceId: getDeviceId() },
       autoConnect: true,
       reconnection: true,
       reconnectionAttempts: Infinity,
@@ -119,6 +130,10 @@ export const useTableStore = create<TableStore>((set, get) => ({
     socket.on('chat:message', (payload) => {
       set((s) => ({ chats: [...s.chats, payload].slice(-120) }));
     });
+    socket.on('booking:reminder', (payload) => {
+      pushToast(payload.message, 'success', 8000);
+      set({ bookingReminder: payload });
+    });
 
     set({ socket, token, connected: socket.connected });
   },
@@ -138,6 +153,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
       chats: [],
       joinInfo: null,
       kickedNotice: null,
+      bookingReminder: null,
     });
   },
 
@@ -212,6 +228,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
   },
 
   clearKicked: () => set({ kickedNotice: null }),
+  clearBookingReminder: () => set({ bookingReminder: null }),
 }));
 
 export function connectSocket(token: string): void {

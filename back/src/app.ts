@@ -1,30 +1,45 @@
 import Fastify, { type FastifyInstance, type FastifyRequest } from 'fastify';
 import cors from '@fastify/cors';
 import { Server } from 'socket.io';
-import { randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { z, ZodError } from 'zod';
 import type {
+  Activity,
+  AdminDashboard,
   AdminOverview,
   AdminUserRow,
   AuthResponse,
+  ClubDetail,
+  ClubMemberInfo,
+  ClubRankingEntry,
+  ClubRole,
+  ClubSummary,
+  DashboardTrendPoint,
   ItemDefinition,
   ItemType,
   ClientToServerEvents,
   HandDetail,
   HandSummary,
   InterServerEvents,
+  LoginDevice,
   PlayerStats,
   PointsEntry,
   PointsRules,
   PublicUser,
   RankingPeriod,
   RankingResponse,
+  ReportItem,
+  ReportStatus,
+  ReportTargetType,
+  RiskSameTableRow,
+  RiskWinRateRow,
   ServerToClientEvents,
   SocketData,
   WalletEntry,
 } from '@poker/protocol';
+import { BookingService, BOOKING_SELECT, mapBookingRow, type BookingRow } from './bookings';
 import { loadConfig, type Config } from './config';
-import { createPool, type Pool } from './db';
+import { createPool, withTransaction, type Pool } from './db';
 import { HttpError } from './errors';
 import { Hub, type AppServer } from './hub';
 import { createKv } from './kv';
@@ -134,6 +149,7 @@ export interface AppContext {
   hub: Hub;
   manager: RoomManager;
   points: PointsService;
+  bookings: BookingService;
   pool: Pool;
   config: Config;
   listen(port?: number, host?: string): Promise<string>;
@@ -147,6 +163,107 @@ const displayNameSchema = z
   .max(20, '昵称最多 20 个字符');
 
 const identifierSchema = z.string().min(3, '请输入手机号或邮箱').max(100);
+
+const DEVICE_ID_RE = /^[A-Za-z0-9_-]{8,100}$/;
+const INVITE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+interface ActivityRow {
+  id: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  start_at: Date | string | null;
+  end_at: Date | string | null;
+  created_at: Date | string;
+}
+
+function mapActivityRow(row: ActivityRow): Activity {
+  const startAt = row.start_at ? new Date(row.start_at).getTime() : null;
+  const endAt = row.end_at ? new Date(row.end_at).getTime() : null;
+  const now = Date.now();
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    enabled: row.enabled,
+    startAt,
+    endAt,
+    active: row.enabled && (startAt === null || startAt <= now) && (endAt === null || endAt >= now),
+    createdAt: new Date(row.created_at).getTime(),
+  };
+}
+
+const ACTIVITY_SELECT = 'id, title, description, enabled, start_at, end_at, created_at';
+
+interface ClubRow {
+  id: string;
+  name: string;
+  description: string;
+  owner_id: string;
+  owner_name: string;
+  invite_code: string;
+  member_count: number;
+  my_role: ClubRole | null;
+  created_at: Date | string;
+}
+
+function mapClubRow(row: ClubRow): ClubSummary {
+  const role = row.my_role;
+  return {
+    id: row.id,
+    name: row.name,
+    description: row.description,
+    ownerId: row.owner_id,
+    ownerName: row.owner_name,
+    inviteCode: role === 'owner' || role === 'admin' ? row.invite_code : null,
+    memberCount: Number(row.member_count),
+    myRole: role,
+    createdAt: new Date(row.created_at).getTime(),
+  };
+}
+
+interface ReportRow {
+  id: string;
+  reporter_id: string;
+  reporter_name?: string | null;
+  target_type: ReportTargetType;
+  target_id: string;
+  reason: string;
+  description: string;
+  status: ReportStatus;
+  admin_note: string;
+  handled_by: string | null;
+  handled_by_name?: string | null;
+  created_at: Date | string;
+  handled_at: Date | string | null;
+}
+
+function mapReportRow(row: ReportRow): ReportItem {
+  return {
+    id: row.id,
+    reporterId: row.reporter_id,
+    reporterName: row.reporter_name ?? '未知用户',
+    targetType: row.target_type,
+    targetId: row.target_id,
+    reason: row.reason,
+    description: row.description,
+    status: row.status,
+    adminNote: row.admin_note ?? '',
+    handledById: row.handled_by,
+    handledByName: row.handled_by_name ?? null,
+    createdAt: new Date(row.created_at).getTime(),
+    handledAt: row.handled_at ? new Date(row.handled_at).getTime() : null,
+  };
+}
+
+function generateInviteCode(length = 8): string {
+  const bytes = randomBytes(length);
+  let code = '';
+  for (let i = 0; i < length; i += 1) {
+    code += INVITE_ALPHABET[bytes[i] % INVITE_ALPHABET.length];
+  }
+  return code;
+}
 
 export async function createApp(options: CreateAppOptions = {}): Promise<AppContext> {
   const config = loadConfig(options.config);
@@ -168,6 +285,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
   const manager = new RoomManager({ pool, io, hub, config, points });
   await manager.init();
   points.startOnlineTracking(() => manager.listOnlineSeatedUsers());
+  const bookings = new BookingService(pool, manager, hub, config.bookingTickMs);
+  bookings.start();
 
   app.setErrorHandler((err, _req, reply) => {
     if (err instanceof HttpError) {
@@ -197,6 +316,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const method = req.method;
     if (method === 'OPTIONS') return;
     if (path === '/api/health' || path.startsWith('/api/auth/')) return;
+    if (method === 'GET' && path === '/api/settings') return;
     if (!path.startsWith('/api/')) return;
     const header = req.headers.authorization;
     if (!header || !header.startsWith('Bearer ')) {
@@ -236,6 +356,54 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     );
     if (!res.rows[0]) throw new HttpError(404, '用户不存在');
     return res.rows[0];
+  }
+
+  function normalizeDeviceId(raw: unknown): string | null {
+    if (typeof raw !== 'string') return null;
+    const trimmed = raw.trim();
+    return DEVICE_ID_RE.test(trimmed) ? trimmed : null;
+  }
+
+  function readDeviceId(req: FastifyRequest): string | null {
+    const header = req.headers['x-device-id'];
+    return normalizeDeviceId(Array.isArray(header) ? header[0] : header);
+  }
+
+  async function trackLoginDevice(
+    user: { id: string; kind: 'guest' | 'registered' },
+    deviceId: string | null,
+    userAgent: string,
+  ): Promise<void> {
+    if (!deviceId || user.kind !== 'registered') return;
+    const existing = await pool.query(
+      'SELECT 1 FROM login_devices WHERE user_id = $1 AND device_id = $2',
+      [user.id, deviceId],
+    );
+    if (existing.rowCount && existing.rowCount > 0) {
+      await pool.query(
+        `UPDATE login_devices SET last_seen_at = NOW(), user_agent = $3
+          WHERE user_id = $1 AND device_id = $2`,
+        [user.id, deviceId, userAgent.slice(0, 300)],
+      );
+      return;
+    }
+    const countRes = await pool.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM login_devices WHERE user_id = $1',
+      [user.id],
+    );
+    if (countRes.rows[0].count >= config.maxDevicesPerUser) {
+      throw new HttpError(
+        403,
+        `登录设备数已达上限（${config.maxDevicesPerUser} 台），请联系管理员解绑旧设备后再试`,
+      );
+    }
+    await pool.query(
+      `INSERT INTO login_devices (user_id, device_id, user_agent, first_seen_at, last_seen_at)
+       VALUES ($1, $2, $3, NOW(), NOW())
+       ON CONFLICT (user_id, device_id) DO UPDATE
+         SET last_seen_at = NOW(), user_agent = EXCLUDED.user_agent`,
+      [user.id, deviceId, userAgent.slice(0, 300)],
+    );
   }
 
   // ---------- Health ----------
@@ -289,7 +457,6 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     if (!otp || otp.expired) throw new HttpError(400, '验证码错误或已过期');
     const expected = sha256(`${identifier}:${body.code}`);
     if (otp.code_hash !== expected) throw new HttpError(400, '验证码错误或已过期');
-    await pool.query('DELETE FROM otp_codes WHERE identifier = $1', [identifier]);
 
     const isAdmin = config.adminIdentifiers.includes(identifier.toLowerCase());
     const existing = await pool.query<UserRow>(
@@ -321,6 +488,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       row = inserted.rows[0];
     }
     if (row.banned) throw new HttpError(403, '账号已被封禁');
+    await trackLoginDevice(
+      { id: row.id, kind: row.kind },
+      readDeviceId(req),
+      String(req.headers['user-agent'] ?? ''),
+    );
+    await pool.query('DELETE FROM otp_codes WHERE identifier = $1', [identifier]);
     return issueAuth(row);
   });
 
@@ -391,11 +564,23 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
 
   // ---------- Settings (public) ----------
   app.get('/api/settings', async () => {
-    const res = await pool.query<{ value: { text: string; enabled: boolean } }>(
-      `SELECT value FROM app_settings WHERE key = 'announcement'`,
-    );
+    const [res, activityRes] = await Promise.all([
+      pool.query<{ value: { text: string; enabled: boolean } }>(
+        `SELECT value FROM app_settings WHERE key = 'announcement'`,
+      ),
+      pool.query<ActivityRow>(
+        `SELECT ${ACTIVITY_SELECT} FROM activities
+          WHERE enabled = TRUE
+            AND (start_at IS NULL OR start_at <= NOW())
+            AND (end_at IS NULL OR end_at >= NOW())
+          ORDER BY created_at DESC LIMIT 10`,
+      ),
+    ]);
     const value = res.rows[0]?.value ?? { text: '', enabled: false };
-    return { announcement: { text: value.text ?? '', enabled: !!value.enabled } };
+    return {
+      announcement: { text: value.text ?? '', enabled: !!value.enabled },
+      activities: activityRes.rows.map(mapActivityRow),
+    };
   });
 
   // ---------- Rooms ----------
@@ -474,6 +659,422 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     }
     await manager.closeRoom(runtime, isAdmin ? '房间已被管理员关闭' : '房主已关闭房间');
     return { ok: true };
+  });
+
+  // ---------- Bookings ----------
+  const bookingInputSchema = z.object({
+    title: z.string().trim().min(1, '预约名称不能为空').max(30, '预约名称最多 30 个字符'),
+    smallBlind: z.number().int('小盲必须为整数').min(1, '小盲至少为 1').max(5000, '小盲最多为 5000'),
+    startingChips: z
+      .number()
+      .int('初始筹码必须为整数')
+      .min(200, '初始筹码至少为 200')
+      .max(200000, '初始筹码最多为 200000'),
+    maxPlayers: z.number().int('人数必须为整数').min(2, '至少 2 人').max(10, '最多 10 人'),
+    turnTimeoutSec: z.number().int('倒计时必须为整数').min(10, '倒计时至少 10 秒').max(180, '倒计时最多 180 秒'),
+    allowRebuy: z.boolean().optional(),
+    isPrivate: z.boolean().optional(),
+    startAt: z.number().int('开始时间无效'),
+    endAt: z.number().int('结束时间无效'),
+  });
+
+  app.get('/api/bookings', async (req) => {
+    const res = await pool.query<BookingRow>(
+      `SELECT ${BOOKING_SELECT} FROM room_bookings
+        WHERE user_id = $1 ORDER BY start_at DESC LIMIT 50`,
+      [req.authUser!.id],
+    );
+    return { bookings: res.rows.map(mapBookingRow) };
+  });
+
+  app.post('/api/bookings', async (req) => {
+    const body = bookingInputSchema.parse(req.body);
+    const now = Date.now();
+    if (body.startAt < now - 60_000) throw new HttpError(400, '预约开始时间不能早于当前时间');
+    if (body.startAt > now + 7 * 24 * 3600 * 1000) throw new HttpError(400, '最多提前 7 天预约');
+    const duration = body.endAt - body.startAt;
+    if (duration < 10 * 60 * 1000) throw new HttpError(400, '预约时长至少 10 分钟');
+    if (duration > 4 * 3600 * 1000) throw new HttpError(400, '预约时长最多 4 小时');
+    const bigBlind = body.smallBlind * 2;
+    if (body.startingChips < bigBlind * 20) {
+      throw new HttpError(400, `初始筹码必须不少于大盲的 20 倍（至少 ${bigBlind * 20}）`);
+    }
+    const conflict = await pool.query(
+      `SELECT id FROM room_bookings
+        WHERE user_id = $1 AND status = 'scheduled' AND start_at < $3 AND end_at > $2
+        LIMIT 1`,
+      [req.authUser!.id, new Date(body.startAt), new Date(body.endAt)],
+    );
+    if (conflict.rowCount && conflict.rowCount > 0) {
+      throw new HttpError(409, '该时间段已有预约，请调整时间');
+    }
+    const activeCount = await pool.query<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM room_bookings WHERE user_id = $1 AND status = 'scheduled'",
+      [req.authUser!.id],
+    );
+    if (activeCount.rows[0].count >= 20) {
+      throw new HttpError(400, '最多同时保留 20 条待开始预约');
+    }
+    const inserted = await pool.query<BookingRow>(
+      `INSERT INTO room_bookings
+         (id, user_id, title, small_blind, big_blind, starting_chips, max_players, turn_timeout_sec,
+          allow_rebuy, is_private, start_at, end_at)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       RETURNING ${BOOKING_SELECT}`,
+      [
+        randomUUID(),
+        req.authUser!.id,
+        body.title,
+        body.smallBlind,
+        bigBlind,
+        body.startingChips,
+        body.maxPlayers,
+        body.turnTimeoutSec,
+        body.allowRebuy ?? true,
+        body.isPrivate ?? false,
+        new Date(body.startAt),
+        new Date(body.endAt),
+      ],
+    );
+    return { booking: mapBookingRow(inserted.rows[0]) };
+  });
+
+  app.delete('/api/bookings/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const existing = await pool.query<BookingRow>(
+      `SELECT ${BOOKING_SELECT} FROM room_bookings WHERE id = $1`,
+      [id],
+    );
+    const row = existing.rows[0];
+    if (!row) throw new HttpError(404, '预约不存在');
+    if (row.user_id !== req.authUser!.id && req.authUser!.role !== 'admin') {
+      throw new HttpError(403, '无权取消该预约');
+    }
+    if (row.status !== 'scheduled') throw new HttpError(409, '仅待开始的预约可以取消');
+    const updated = await pool.query<BookingRow>(
+      `UPDATE room_bookings SET status = 'cancelled'
+        WHERE id = $1 AND status = 'scheduled' RETURNING ${BOOKING_SELECT}`,
+      [id],
+    );
+    if (!updated.rows[0]) throw new HttpError(409, '预约状态已变化，请刷新后重试');
+    return { booking: mapBookingRow(updated.rows[0]) };
+  });
+
+  // ---------- Clubs ----------
+  async function loadClubDetail(clubId: string, userId: string): Promise<ClubDetail> {
+    const clubRes = await pool.query<ClubRow>(
+      `SELECT c.id, c.name, c.description, c.owner_id, u.display_name AS owner_name, c.invite_code, c.created_at,
+              (SELECT COUNT(*)::int FROM club_members cm2 WHERE cm2.club_id = c.id) AS member_count,
+              cm.role AS my_role
+         FROM clubs c
+         JOIN users u ON u.id = c.owner_id
+         LEFT JOIN club_members cm ON cm.club_id = c.id AND cm.user_id = $2
+        WHERE c.id = $1`,
+      [clubId, userId],
+    );
+    const row = clubRes.rows[0];
+    if (!row) throw new HttpError(404, '俱乐部不存在');
+    if (!row.my_role) throw new HttpError(403, '你不是该俱乐部成员');
+    const membersRes = await pool.query<{
+      user_id: string;
+      role: ClubRole;
+      joined_at: Date | string;
+      display_name: string;
+      avatar: string;
+      level: number;
+      points: string;
+    }>(
+      `SELECT cm.user_id, cm.role, cm.joined_at, u.display_name, u.avatar, u.level, u.points
+         FROM club_members cm
+         JOIN users u ON u.id = cm.user_id
+        WHERE cm.club_id = $1
+        ORDER BY CASE cm.role WHEN 'owner' THEN 0 WHEN 'admin' THEN 1 ELSE 2 END, cm.joined_at ASC`,
+      [clubId],
+    );
+    const members: ClubMemberInfo[] = membersRes.rows.map((m) => ({
+      userId: m.user_id,
+      displayName: m.display_name,
+      avatar: m.avatar,
+      level: m.level,
+      levelName: points.levelName(m.level),
+      points: Number(m.points),
+      role: m.role,
+      joinedAt: new Date(m.joined_at).getTime(),
+    }));
+    const sorted = [...members].sort(
+      (a, b) =>
+        b.points - a.points ||
+        b.level - a.level ||
+        a.joinedAt - b.joinedAt ||
+        a.userId.localeCompare(b.userId),
+    );
+    const rankings: ClubRankingEntry[] = sorted.map((m, idx) => ({
+      rank: idx + 1,
+      userId: m.userId,
+      displayName: m.displayName,
+      avatar: m.avatar,
+      level: m.level,
+      levelName: m.levelName,
+      points: m.points,
+      role: m.role,
+    }));
+    const club = mapClubRow({ ...row, member_count: members.length });
+    return { club, members, rankings };
+  }
+
+  app.get('/api/clubs', async (req) => {
+    const res = await pool.query<ClubRow>(
+      `SELECT c.id, c.name, c.description, c.owner_id, u.display_name AS owner_name, c.invite_code, c.created_at,
+              (SELECT COUNT(*)::int FROM club_members cm2 WHERE cm2.club_id = c.id) AS member_count,
+              cm.role AS my_role
+         FROM club_members cm
+         JOIN clubs c ON c.id = cm.club_id
+         JOIN users u ON u.id = c.owner_id
+        WHERE cm.user_id = $1
+        ORDER BY cm.joined_at DESC`,
+      [req.authUser!.id],
+    );
+    return { clubs: res.rows.map(mapClubRow) };
+  });
+
+  app.post('/api/clubs', async (req) => {
+    const user = req.authUser!;
+    const body = z
+      .object({
+        name: z.string().trim().min(1, '俱乐部名称不能为空').max(30, '俱乐部名称最多 30 个字符'),
+        description: z.string().trim().max(200, '俱乐部简介最多 200 个字符').default(''),
+      })
+      .parse(req.body);
+    const ownedRes = await pool.query<{ count: number }>(
+      'SELECT COUNT(*)::int AS count FROM clubs WHERE owner_id = $1',
+      [user.id],
+    );
+    if (ownedRes.rows[0].count >= 10) throw new HttpError(400, '最多创建 10 个俱乐部');
+    const club = await withTransaction(pool, async (client) => {
+      let code = generateInviteCode();
+      for (let i = 0; i < 5; i += 1) {
+        const check = await client.query('SELECT 1 FROM clubs WHERE invite_code = $1', [code]);
+        if (check.rowCount === 0) break;
+        if (i === 4) throw new HttpError(500, '生成邀请码失败，请重试');
+        code = generateInviteCode();
+      }
+      const id = randomUUID();
+      const inserted = await client.query<{ created_at: Date | string }>(
+        `INSERT INTO clubs (id, name, description, owner_id, invite_code)
+         VALUES ($1, $2, $3, $4, $5) RETURNING created_at`,
+        [id, body.name, body.description, user.id, code],
+      );
+      await client.query("INSERT INTO club_members (club_id, user_id, role) VALUES ($1, $2, 'owner')", [
+        id,
+        user.id,
+      ]);
+      return mapClubRow({
+        id,
+        name: body.name,
+        description: body.description,
+        owner_id: user.id,
+        owner_name: user.displayName,
+        invite_code: code,
+        member_count: 1,
+        my_role: 'owner',
+        created_at: inserted.rows[0].created_at,
+      });
+    });
+    return { club };
+  });
+
+  app.post('/api/clubs/join', async (req) => {
+    const user = req.authUser!;
+    const body = z
+      .object({ code: z.string().trim().min(4, '请输入邀请码').max(20, '邀请码格式不正确') })
+      .parse(req.body);
+    const code = body.code.toUpperCase();
+    const clubRes = await pool.query<ClubRow>(
+      `SELECT c.id, c.name, c.description, c.owner_id, u.display_name AS owner_name, c.invite_code, c.created_at,
+              (SELECT COUNT(*)::int FROM club_members cm2 WHERE cm2.club_id = c.id) AS member_count,
+              NULL::text AS my_role
+         FROM clubs c JOIN users u ON u.id = c.owner_id
+        WHERE c.invite_code = $1`,
+      [code],
+    );
+    const row = clubRes.rows[0];
+    if (!row) throw new HttpError(404, '邀请码无效');
+    const existing = await pool.query('SELECT 1 FROM club_members WHERE club_id = $1 AND user_id = $2', [
+      row.id,
+      user.id,
+    ]);
+    if (existing.rowCount && existing.rowCount > 0) throw new HttpError(409, '你已在该俱乐部中');
+    if (Number(row.member_count) >= 200) throw new HttpError(409, '俱乐部成员已达上限（200 人）');
+    await pool.query(
+      "INSERT INTO club_members (club_id, user_id, role) VALUES ($1, $2, 'member') ON CONFLICT DO NOTHING",
+      [row.id, user.id],
+    );
+    return {
+      club: mapClubRow({ ...row, member_count: Number(row.member_count) + 1, my_role: 'member' }),
+    };
+  });
+
+  app.get('/api/clubs/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    return loadClubDetail(id, req.authUser!.id);
+  });
+
+  app.patch('/api/clubs/:id', async (req) => {
+    const user = req.authUser!;
+    const { id } = req.params as { id: string };
+    const clubRes = await pool.query<{ owner_id: string }>('SELECT owner_id FROM clubs WHERE id = $1', [id]);
+    if (!clubRes.rows[0]) throw new HttpError(404, '俱乐部不存在');
+    if (clubRes.rows[0].owner_id !== user.id) throw new HttpError(403, '只有俱乐部所有者可以修改资料');
+    const body = z
+      .object({
+        name: z.string().trim().min(1, '俱乐部名称不能为空').max(30, '俱乐部名称最多 30 个字符').optional(),
+        description: z.string().trim().max(200, '俱乐部简介最多 200 个字符').optional(),
+      })
+      .parse(req.body);
+    if (body.name === undefined && body.description === undefined) {
+      throw new HttpError(400, '没有需要修改的内容');
+    }
+    const sets: string[] = [];
+    const params: unknown[] = [];
+    if (body.name !== undefined) {
+      params.push(body.name);
+      sets.push(`name = $${params.length}`);
+    }
+    if (body.description !== undefined) {
+      params.push(body.description);
+      sets.push(`description = $${params.length}`);
+    }
+    params.push(id);
+    await pool.query(`UPDATE clubs SET ${sets.join(', ')} WHERE id = $${params.length}`, params);
+    const detail = await loadClubDetail(id, user.id);
+    return { club: detail.club };
+  });
+
+  app.delete('/api/clubs/:id', async (req) => {
+    const user = req.authUser!;
+    const { id } = req.params as { id: string };
+    const clubRes = await pool.query<{ owner_id: string }>('SELECT owner_id FROM clubs WHERE id = $1', [id]);
+    if (!clubRes.rows[0]) throw new HttpError(404, '俱乐部不存在');
+    if (clubRes.rows[0].owner_id !== user.id) throw new HttpError(403, '只有俱乐部所有者可以解散俱乐部');
+    await pool.query('DELETE FROM clubs WHERE id = $1', [id]);
+    return { ok: true };
+  });
+
+  app.patch('/api/clubs/:id/members/:userId', async (req) => {
+    const user = req.authUser!;
+    const { id, userId } = req.params as { id: string; userId: string };
+    const body = z.object({ role: z.enum(['admin', 'member']) }).parse(req.body);
+    const clubRes = await pool.query<{ owner_id: string }>('SELECT owner_id FROM clubs WHERE id = $1', [id]);
+    if (!clubRes.rows[0]) throw new HttpError(404, '俱乐部不存在');
+    if (clubRes.rows[0].owner_id !== user.id) throw new HttpError(403, '只有俱乐部所有者可以调整管理员');
+    if (userId === clubRes.rows[0].owner_id) throw new HttpError(400, '不能修改俱乐部所有者角色');
+    const target = await pool.query('SELECT 1 FROM club_members WHERE club_id = $1 AND user_id = $2', [
+      id,
+      userId,
+    ]);
+    if (target.rowCount === 0) throw new HttpError(404, '成员不存在');
+    await pool.query('UPDATE club_members SET role = $1 WHERE club_id = $2 AND user_id = $3', [
+      body.role,
+      id,
+      userId,
+    ]);
+    return { ok: true, role: body.role };
+  });
+
+  app.delete('/api/clubs/:id/members/:userId', async (req) => {
+    const user = req.authUser!;
+    const { id, userId } = req.params as { id: string; userId: string };
+    const clubRes = await pool.query<{ owner_id: string }>('SELECT owner_id FROM clubs WHERE id = $1', [id]);
+    if (!clubRes.rows[0]) throw new HttpError(404, '俱乐部不存在');
+    const ownerId = clubRes.rows[0].owner_id;
+    if (userId === ownerId) throw new HttpError(400, '不能移除俱乐部所有者');
+    const actor = await pool.query<{ role: ClubRole }>(
+      'SELECT role FROM club_members WHERE club_id = $1 AND user_id = $2',
+      [id, user.id],
+    );
+    const actorRole = actor.rows[0]?.role;
+    if (!actorRole) throw new HttpError(403, '你不是该俱乐部成员');
+    const target = await pool.query<{ role: ClubRole }>(
+      'SELECT role FROM club_members WHERE club_id = $1 AND user_id = $2',
+      [id, userId],
+    );
+    if (!target.rows[0]) throw new HttpError(404, '成员不存在');
+    if (actorRole === 'member') throw new HttpError(403, '无权移除成员');
+    if (actorRole === 'admin' && target.rows[0].role !== 'member') {
+      throw new HttpError(403, '管理员只能移除普通成员');
+    }
+    await pool.query('DELETE FROM club_members WHERE club_id = $1 AND user_id = $2', [id, userId]);
+    return { ok: true };
+  });
+
+  app.post('/api/clubs/:id/leave', async (req) => {
+    const user = req.authUser!;
+    const { id } = req.params as { id: string };
+    const membership = await pool.query<{ role: ClubRole }>(
+      'SELECT role FROM club_members WHERE club_id = $1 AND user_id = $2',
+      [id, user.id],
+    );
+    const role = membership.rows[0]?.role;
+    if (!role) throw new HttpError(404, '你不在该俱乐部中');
+    if (role === 'owner') throw new HttpError(400, '俱乐部所有者不能退出，请先解散俱乐部');
+    await pool.query('DELETE FROM club_members WHERE club_id = $1 AND user_id = $2', [id, user.id]);
+    return { ok: true };
+  });
+
+  // ---------- Reports (user) ----------
+  app.post('/api/reports', async (req) => {
+    const user = req.authUser!;
+    const body = z
+      .object({
+        targetType: z.enum(['user', 'room', 'hand', 'other']),
+        targetId: z.string().trim().max(64, '对象编号最多 64 个字符').default(''),
+        reason: z.string().trim().min(1, '请填写举报原因').max(100, '举报原因最多 100 个字符'),
+        description: z.string().trim().max(500, '补充说明最多 500 个字').default(''),
+      })
+      .parse(req.body);
+    if (body.targetType !== 'other' && !body.targetId) {
+      throw new HttpError(400, '请填写举报对象编号');
+    }
+    const openRes = await pool.query<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM reports WHERE reporter_id = $1 AND status = 'open'",
+      [user.id],
+    );
+    if (openRes.rows[0].count >= 20) throw new HttpError(400, '待处理举报过多，请等待管理员处理');
+    const inserted = await pool.query<ReportRow>(
+      `INSERT INTO reports (id, reporter_id, target_type, target_id, reason, description)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, reporter_id, target_type, target_id, reason, description, status, admin_note,
+                 handled_by, created_at, handled_at`,
+      [
+        randomUUID(),
+        user.id,
+        body.targetType,
+        body.targetId,
+        body.reason,
+        body.description,
+      ],
+    );
+    const report = mapReportRow({
+      ...inserted.rows[0],
+      reporter_name: user.displayName,
+      handled_by_name: null,
+    });
+    return { report };
+  });
+
+  app.get('/api/reports/mine', async (req) => {
+    const res = await pool.query<ReportRow>(
+      `SELECT r.id, r.reporter_id, reporter.display_name AS reporter_name, r.target_type, r.target_id,
+              r.reason, r.description, r.status, r.admin_note, r.handled_by,
+              handler.display_name AS handled_by_name, r.created_at, r.handled_at
+         FROM reports r
+         JOIN users reporter ON reporter.id = r.reporter_id
+         LEFT JOIN users handler ON handler.id = r.handled_by
+        WHERE r.reporter_id = $1
+        ORDER BY r.created_at DESC LIMIT 100`,
+      [req.authUser!.id],
+    );
+    return { reports: res.rows.map(mapReportRow) };
   });
 
   // ---------- History & stats ----------
@@ -763,6 +1364,283 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     return { item };
   });
 
+  // ---------- Admin: bookings / reports / activities / risk ----------
+  app.get('/api/admin/bookings', async (req) => {
+    assertAdmin(req);
+    const res = await pool.query<BookingRow>(
+      `SELECT b.id, b.user_id, u.display_name AS user_name, b.title, b.small_blind, b.big_blind,
+              b.starting_chips, b.max_players, b.turn_timeout_sec, b.allow_rebuy, b.is_private,
+              b.start_at, b.end_at, b.status, b.room_id, b.reminded_at, b.created_at
+         FROM room_bookings b
+         JOIN users u ON u.id = b.user_id
+        ORDER BY b.start_at DESC LIMIT 200`,
+    );
+    return { bookings: res.rows.map(mapBookingRow) };
+  });
+
+  app.get('/api/admin/reports', async (req) => {
+    assertAdmin(req);
+    const query = req.query as { status?: string };
+    const status = query.status;
+    const filter = status === 'open' || status === 'resolved' || status === 'rejected' ? status : null;
+    const res = await pool.query<ReportRow>(
+      `SELECT r.id, r.reporter_id, reporter.display_name AS reporter_name, r.target_type, r.target_id,
+              r.reason, r.description, r.status, r.admin_note, r.handled_by,
+              handler.display_name AS handled_by_name, r.created_at, r.handled_at
+         FROM reports r
+         JOIN users reporter ON reporter.id = r.reporter_id
+         LEFT JOIN users handler ON handler.id = r.handled_by
+        WHERE ($1::text IS NULL OR r.status = $1)
+        ORDER BY CASE r.status WHEN 'open' THEN 0 ELSE 1 END, r.created_at DESC
+        LIMIT 200`,
+      [filter],
+    );
+    return { reports: res.rows.map(mapReportRow) };
+  });
+
+  app.patch('/api/admin/reports/:id', async (req) => {
+    assertAdmin(req);
+    const { id } = req.params as { id: string };
+    const body = z
+      .object({
+        status: z.enum(['resolved', 'rejected']),
+        adminNote: z.string().trim().max(300, '处理备注最多 300 个字').default(''),
+      })
+      .parse(req.body);
+    const updated = await pool.query<ReportRow>(
+      `UPDATE reports
+          SET status = $1, admin_note = $2, handled_by = $3, handled_at = NOW()
+        WHERE id = $4
+        RETURNING id, reporter_id, target_type, target_id, reason, description, status, admin_note,
+                  handled_by, created_at, handled_at`,
+      [body.status, body.adminNote, req.authUser!.id, id],
+    );
+    if (!updated.rows[0]) throw new HttpError(404, '举报不存在');
+    const reporter = await fetchUser(updated.rows[0].reporter_id);
+    return {
+      report: mapReportRow({
+        ...updated.rows[0],
+        reporter_name: reporter.display_name,
+        handled_by_name: req.authUser!.displayName,
+      }),
+    };
+  });
+
+  const activityInputSchema = z.object({
+    title: z.string().trim().min(1, '活动标题不能为空').max(40, '活动标题最多 40 个字符'),
+    description: z.string().trim().max(300, '活动描述最多 300 个字符').default(''),
+    enabled: z.boolean().default(true),
+    startAt: z.number().int('开始时间无效').nullable().optional(),
+    endAt: z.number().int('结束时间无效').nullable().optional(),
+  });
+
+  app.get('/api/admin/activities', async (req) => {
+    assertAdmin(req);
+    const res = await pool.query<ActivityRow>(
+      `SELECT ${ACTIVITY_SELECT} FROM activities ORDER BY created_at DESC LIMIT 100`,
+    );
+    return { activities: res.rows.map(mapActivityRow) };
+  });
+
+  app.post('/api/admin/activities', async (req) => {
+    assertAdmin(req);
+    const body = activityInputSchema.parse(req.body);
+    const startAt = body.startAt ?? null;
+    const endAt = body.endAt ?? null;
+    if (startAt !== null && endAt !== null && endAt <= startAt) {
+      throw new HttpError(400, '活动结束时间必须晚于开始时间');
+    }
+    const inserted = await pool.query<ActivityRow>(
+      `INSERT INTO activities (id, title, description, enabled, start_at, end_at)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING ${ACTIVITY_SELECT}`,
+      [
+        randomUUID(),
+        body.title,
+        body.description,
+        body.enabled,
+        startAt === null ? null : new Date(startAt),
+        endAt === null ? null : new Date(endAt),
+      ],
+    );
+    return { activity: mapActivityRow(inserted.rows[0]) };
+  });
+
+  app.put('/api/admin/activities/:id', async (req) => {
+    assertAdmin(req);
+    const { id } = req.params as { id: string };
+    const body = activityInputSchema.parse(req.body);
+    const startAt = body.startAt ?? null;
+    const endAt = body.endAt ?? null;
+    if (startAt !== null && endAt !== null && endAt <= startAt) {
+      throw new HttpError(400, '活动结束时间必须晚于开始时间');
+    }
+    const updated = await pool.query<ActivityRow>(
+      `UPDATE activities
+          SET title = $1, description = $2, enabled = $3, start_at = $4, end_at = $5
+        WHERE id = $6
+        RETURNING ${ACTIVITY_SELECT}`,
+      [
+        body.title,
+        body.description,
+        body.enabled,
+        startAt === null ? null : new Date(startAt),
+        endAt === null ? null : new Date(endAt),
+        id,
+      ],
+    );
+    if (!updated.rows[0]) throw new HttpError(404, '活动不存在');
+    return { activity: mapActivityRow(updated.rows[0]) };
+  });
+
+  app.delete('/api/admin/activities/:id', async (req) => {
+    assertAdmin(req);
+    const { id } = req.params as { id: string };
+    const res = await pool.query('DELETE FROM activities WHERE id = $1', [id]);
+    if (!res.rowCount) throw new HttpError(404, '活动不存在');
+    return { ok: true };
+  });
+
+  app.get('/api/admin/risk/same-table', async (req) => {
+    assertAdmin(req);
+    const query = req.query as { days?: string; minHands?: string };
+    const daysRaw = Number(query.days ?? 30);
+    const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.floor(daysRaw), 1), 180) : 30;
+    const minRaw = Number(query.minHands ?? 5);
+    const minHands = Number.isFinite(minRaw) ? Math.min(Math.max(Math.floor(minRaw), 1), 500) : 5;
+    const res = await pool.query<{
+      user_a: string;
+      user_b: string;
+      name_a: string | null;
+      name_b: string | null;
+      shared_hands: number;
+      shared_rooms: number;
+      last_played_at: Date | string;
+    }>(
+      `SELECT pair.user_a, pair.user_b, pair.shared_hands, pair.shared_rooms, pair.last_played_at,
+              ua.display_name AS name_a, ub.display_name AS name_b
+         FROM (
+           SELECT LEAST(a.user_id, b.user_id) AS user_a,
+                  GREATEST(a.user_id, b.user_id) AS user_b,
+                  COUNT(DISTINCT h.id)::int AS shared_hands,
+                  COUNT(DISTINCT h.room_id)::int AS shared_rooms,
+                  MAX(h.played_at) AS last_played_at
+             FROM hands h
+             JOIN hand_participants a ON a.hand_id = h.id
+             JOIN hand_participants b ON b.hand_id = h.id AND a.user_id < b.user_id
+            WHERE h.played_at >= NOW() - ($1::int * INTERVAL '1 day')
+            GROUP BY 1, 2
+           HAVING COUNT(DISTINCT h.id) >= $2::int
+         ) pair
+         LEFT JOIN users ua ON ua.id = pair.user_a
+         LEFT JOIN users ub ON ub.id = pair.user_b
+        ORDER BY pair.shared_hands DESC, pair.last_played_at DESC
+        LIMIT 100`,
+      [days, minHands],
+    );
+    const rows: RiskSameTableRow[] = res.rows.map((r) => ({
+      userIdA: r.user_a,
+      nameA: r.name_a ?? '未知用户',
+      userIdB: r.user_b,
+      nameB: r.name_b ?? '未知用户',
+      sharedHands: r.shared_hands,
+      sharedRooms: r.shared_rooms,
+      lastPlayedAt: new Date(r.last_played_at).getTime(),
+    }));
+    return { rows, criteria: { days, minHands } };
+  });
+
+  app.get('/api/admin/risk/win-rates', async (req) => {
+    assertAdmin(req);
+    const query = req.query as { days?: string; minHands?: string };
+    const daysRaw = Number(query.days ?? 30);
+    const days = Number.isFinite(daysRaw) ? Math.min(Math.max(Math.floor(daysRaw), 1), 180) : 30;
+    const minRaw = Number(query.minHands ?? 10);
+    const minHands = Number.isFinite(minRaw) ? Math.min(Math.max(Math.floor(minRaw), 1), 500) : 10;
+    const res = await pool.query<{
+      user_id: string;
+      display_name: string;
+      hands_played: number;
+      hands_won: number;
+      net_chips: string;
+      biggest_win: string;
+    }>(
+      `SELECT x.user_id, x.display_name, x.hands_played, x.hands_won, x.net_chips, x.biggest_win
+         FROM (
+           SELECT hp.user_id, MAX(u.display_name) AS display_name,
+                  COUNT(*)::int AS hands_played,
+                  COUNT(*) FILTER (WHERE COALESCE((pl->>'delta')::bigint, 0) > 0)::int AS hands_won,
+                  COALESCE(SUM(COALESCE((pl->>'delta')::bigint, 0)), 0)::bigint AS net_chips,
+                  COALESCE(MAX(COALESCE((pl->>'delta')::bigint, 0)), 0)::bigint AS biggest_win
+             FROM hands h
+             JOIN hand_participants hp ON hp.hand_id = h.id
+             JOIN users u ON u.id = hp.user_id
+             LEFT JOIN LATERAL (
+               SELECT elem AS pl
+                 FROM jsonb_array_elements(h.players) AS elem
+                WHERE elem->>'userId' = hp.user_id
+                LIMIT 1
+             ) pj ON TRUE
+            WHERE h.played_at >= NOW() - ($1::int * INTERVAL '1 day')
+            GROUP BY hp.user_id
+           HAVING COUNT(*) >= $2::int
+         ) x
+        ORDER BY (x.hands_won::float / NULLIF(x.hands_played, 0)) DESC, x.hands_played DESC
+        LIMIT 100`,
+      [days, minHands],
+    );
+    const threshold = 0.65;
+    const rows: RiskWinRateRow[] = res.rows.map((r) => {
+      const winRate = r.hands_played > 0 ? r.hands_won / r.hands_played : 0;
+      return {
+        userId: r.user_id,
+        displayName: r.display_name,
+        handsPlayed: r.hands_played,
+        handsWon: r.hands_won,
+        winRate,
+        netChips: Number(r.net_chips),
+        biggestWin: Number(r.biggest_win),
+        abnormal: r.hands_played >= minHands && winRate >= threshold,
+      };
+    });
+    return { rows, criteria: { days, minHands, abnormalWinRate: threshold } };
+  });
+
+  app.get('/api/admin/risk/devices', async (req) => {
+    assertAdmin(req);
+    const res = await pool.query<{
+      user_id: string;
+      user_name: string;
+      device_id: string;
+      user_agent: string;
+      first_seen_at: Date | string;
+      last_seen_at: Date | string;
+    }>(
+      `SELECT d.user_id, u.display_name AS user_name, d.device_id, d.user_agent,
+              d.first_seen_at, d.last_seen_at
+         FROM login_devices d
+         JOIN users u ON u.id = d.user_id
+        ORDER BY d.last_seen_at DESC
+        LIMIT 300`,
+    );
+    const devices: LoginDevice[] = res.rows.map((r) => ({
+      userId: r.user_id,
+      userName: r.user_name,
+      deviceId: r.device_id,
+      userAgent: r.user_agent,
+      firstSeenAt: new Date(r.first_seen_at).getTime(),
+      lastSeenAt: new Date(r.last_seen_at).getTime(),
+    }));
+    return { devices, limitPerUser: config.maxDevicesPerUser };
+  });
+
+  app.delete('/api/admin/risk/devices/:userId', async (req) => {
+    assertAdmin(req);
+    const { userId } = req.params as { userId: string };
+    const res = await pool.query('DELETE FROM login_devices WHERE user_id = $1', [userId]);
+    return { ok: true, removed: res.rowCount ?? 0 };
+  });
+
   app.post('/api/admin/points/adjust', async (req) => {
     assertAdmin(req);
     const body = z
@@ -837,6 +1715,73 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       onlineSockets: hub.onlineCount(),
     };
     return overview;
+  });
+
+  app.get('/api/admin/dashboard', async (req) => {
+    assertAdmin(req);
+    const [
+      usersRes,
+      guestsRes,
+      handsRes,
+      clubsRes,
+      bookingsRes,
+      reportsRes,
+      activitiesRes,
+      trendsRes,
+    ] = await Promise.all([
+      pool.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM users'),
+      pool.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM users WHERE kind = $1', ['guest']),
+      pool.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM hands'),
+      pool.query<{ count: string }>('SELECT COUNT(*)::text AS count FROM clubs'),
+      pool.query<{ count: string }>(
+        "SELECT COUNT(*)::text AS count FROM room_bookings WHERE status = 'scheduled'",
+      ),
+      pool.query<{ count: string }>("SELECT COUNT(*)::text AS count FROM reports WHERE status = 'open'"),
+      pool.query<{ count: string }>(
+        `SELECT COUNT(*)::text AS count FROM activities
+          WHERE enabled = TRUE
+            AND (start_at IS NULL OR start_at <= NOW())
+            AND (end_at IS NULL OR end_at >= NOW())`,
+      ),
+      pool.query<{
+        date: string;
+        new_users: number;
+        hands: number;
+        points_delta: string;
+        wallet_volume: string;
+      }>(
+        `WITH days AS (
+           SELECT generate_series(CURRENT_DATE - INTERVAL '6 days', CURRENT_DATE, INTERVAL '1 day')::date AS day
+         )
+         SELECT to_char(d.day, 'YYYY-MM-DD') AS date,
+                (SELECT COUNT(*)::int FROM users u WHERE u.created_at::date = d.day) AS new_users,
+                (SELECT COUNT(*)::int FROM hands h WHERE h.played_at::date = d.day) AS hands,
+                (SELECT COALESCE(SUM(pl.delta), 0)::bigint FROM points_ledger pl WHERE pl.created_at::date = d.day) AS points_delta,
+                (SELECT COALESCE(SUM(ABS(wl.delta)), 0)::bigint FROM wallet_ledger wl WHERE wl.created_at::date = d.day) AS wallet_volume
+           FROM days d
+          ORDER BY d.day ASC`,
+      ),
+    ]);
+    const trends: DashboardTrendPoint[] = trendsRes.rows.map((r) => ({
+      date: r.date,
+      newUsers: r.new_users,
+      hands: r.hands,
+      pointsDelta: Number(r.points_delta),
+      walletVolume: Number(r.wallet_volume),
+    }));
+    const dashboard: AdminDashboard = {
+      users: Number(usersRes.rows[0].count),
+      guests: Number(guestsRes.rows[0].count),
+      rooms: manager.listAllRooms().length,
+      hands: Number(handsRes.rows[0].count),
+      onlineSockets: hub.onlineCount(),
+      clubs: Number(clubsRes.rows[0].count),
+      scheduledBookings: Number(bookingsRes.rows[0].count),
+      openReports: Number(reportsRes.rows[0].count),
+      activities: Number(activitiesRes.rows[0].count),
+      trends,
+    };
+    return dashboard;
   });
 
   app.get('/api/admin/users', async (req) => {
@@ -977,6 +1922,19 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       const row = res.rows[0];
       if (!row) return next(new Error('用户不存在'));
       if (row.banned) return next(new Error('账号已被封禁'));
+      const deviceId = normalizeDeviceId(
+        typeof socket.handshake.auth?.deviceId === 'string' ? socket.handshake.auth.deviceId : undefined,
+      );
+      try {
+        await trackLoginDevice(
+          { id: row.id, kind: row.kind },
+          deviceId,
+          String(socket.handshake.headers['user-agent'] ?? ''),
+        );
+      } catch (err) {
+        if (err instanceof HttpError) return next(new Error(err.message));
+        throw err;
+      }
       socket.data.user = { id: row.id, role: row.role, name: row.display_name };
       next();
     } catch (err) {
@@ -1004,6 +1962,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     hub,
     manager,
     points,
+    bookings,
     pool,
     config,
     async listen(port = config.port, host = config.host) {
@@ -1015,6 +1974,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       return `http://${host}:${port}`;
     },
     async close() {
+      bookings.stop();
       manager.shutdown();
       await points.stopOnlineTracking();
       await new Promise<void>((resolve) => {

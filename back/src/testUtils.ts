@@ -1,5 +1,5 @@
 import { io as ioClient, type Socket } from 'socket.io-client';
-import type { ClientTableState, ChatMessage, RoomSummary } from '@poker/protocol';
+import type { ClientTableState, ChatMessage, RoomBooking, RoomSummary } from '@poker/protocol';
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -37,14 +37,16 @@ export class TestClient {
   toasts: Array<{ message: string; kind: string }> = [];
   chats: ChatMessage[] = [];
   lobbyRooms: RoomSummary[] = [];
+  bookingReminders: Array<{ booking: RoomBooking; roomId: string; message: string }> = [];
   disconnectCount = 0;
 
   constructor(
     public baseUrl: string,
     public token: string,
+    opts: { deviceId?: string } = {},
   ) {
     this.socket = ioClient(baseUrl, {
-      auth: { token },
+      auth: { token, ...(opts.deviceId ? { deviceId: opts.deviceId } : {}) },
       transports: ['websocket'],
       forceNew: true,
       reconnection: false,
@@ -66,6 +68,9 @@ export class TestClient {
     });
     this.socket.on('lobby:rooms', (payload: { rooms: RoomSummary[] }) => {
       this.lobbyRooms = payload.rooms;
+    });
+    this.socket.on('booking:reminder', (payload: { booking: RoomBooking; roomId: string; message: string }) => {
+      this.bookingReminders.push(payload);
     });
     this.socket.on('disconnect', () => {
       this.disconnectCount++;
@@ -158,13 +163,14 @@ export async function api<T = unknown>(
   path: string,
   token?: string,
   body?: unknown,
+  headers: Record<string, string> = {},
 ): Promise<ApiResponse<T>> {
-  const headers: Record<string, string> = {};
-  if (token) headers.Authorization = `Bearer ${token}`;
-  if (body !== undefined) headers['Content-Type'] = 'application/json';
+  const mergedHeaders: Record<string, string> = { ...headers };
+  if (token) mergedHeaders.Authorization = `Bearer ${token}`;
+  if (body !== undefined) mergedHeaders['Content-Type'] = 'application/json';
   const res = await fetch(`${baseUrl}${path}`, {
     method,
-    headers,
+    headers: mergedHeaders,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   let parsed: unknown = null;

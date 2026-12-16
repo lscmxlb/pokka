@@ -1156,6 +1156,8 @@ function InfoTile({ label, value }: { label: string; value: string }) {
   );
 }
 
+const QUICK_PHRASES = ['大家好', 'Nice hand!', 'Good luck', '谢谢', 'GG', '快点吧'];
+
 function ChatPanel({
   chats,
   events,
@@ -1173,18 +1175,27 @@ function ChatPanel({
     if (el) el.scrollTop = el.scrollHeight;
   }, [chats.length]);
 
-  const submit = async (e: FormEvent) => {
-    e.preventDefault();
-    const value = text.trim();
-    if (!value) return;
+  const sendValue = async (value: string): Promise<boolean> => {
+    if (!value || sending) return false;
     if (value.length > 120) {
       pushToast('消息不能超过 120 字', 'error');
-      return;
+      return false;
     }
     setSending(true);
     const res = await useTableStore.getState().sendChat(value);
     setSending(false);
-    if (res.ok) setText('');
+    if (!res.ok) {
+      pushToast(res.error ?? '发送失败，请稍后重试', 'error');
+      return false;
+    }
+    return true;
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const value = text.trim();
+    if (!value) return;
+    if (await sendValue(value)) setText('');
   };
 
   return (
@@ -1222,6 +1233,19 @@ function ChatPanel({
             );
           })
         )}
+      </div>
+      <div className="flex flex-wrap gap-1.5 border-t border-[var(--line)] px-2.5 py-2">
+        {QUICK_PHRASES.map((phrase) => (
+          <button
+            key={phrase}
+            type="button"
+            disabled={sending}
+            onClick={() => void sendValue(phrase)}
+            className="rounded-full border border-white/10 bg-black/20 px-2 py-1 text-[11px] text-[var(--text-1)] transition-colors hover:border-[var(--gold)] hover:text-[var(--gold)] disabled:opacity-50"
+          >
+            {phrase}
+          </button>
+        ))}
       </div>
       <form onSubmit={submit} className="flex items-center gap-2 border-t border-[var(--line)] p-2.5">
         <input

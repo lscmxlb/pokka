@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
-import type { PlayerStats, PointsEntry, PublicUser, UserLevel } from '@poker/protocol';
+import type { PlayerStats, PointsEntry, PublicUser, ReportItem, ReportTargetType, UserLevel } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import {
   AVATARS,
@@ -367,6 +367,205 @@ export function ProfilePage() {
           </div>
         )}
       </div>
+
+      <ReportsPanel />
     </main>
+  );
+}
+
+const REPORT_TARGET_LABEL: Record<ReportTargetType, string> = {
+  user: '用户',
+  room: '房间',
+  hand: '牌局',
+  other: '其他',
+};
+
+const REPORT_STATUS_LABEL: Record<ReportItem['status'], string> = {
+  open: '待处理',
+  resolved: '已处理',
+  rejected: '已驳回',
+};
+
+const REPORT_STATUS_BADGE: Record<ReportItem['status'], string> = {
+  open: 'badge badge-gold',
+  resolved: 'badge badge-green',
+  rejected: 'badge badge-red',
+};
+
+function ReportsPanel() {
+  const [reports, setReports] = useState<ReportItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [targetType, setTargetType] = useState<ReportTargetType>('user');
+  const [targetId, setTargetId] = useState('');
+  const [reason, setReason] = useState('');
+  const [description, setDescription] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await api<{ reports: ReportItem[] }>('/reports/mine');
+      setReports(res.reports);
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    void load();
+  }, []);
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    const trimmedReason = reason.trim();
+    if (targetType !== 'other' && !targetId.trim()) {
+      pushToast('请填写举报对象编号', 'error');
+      return;
+    }
+    if (!trimmedReason) {
+      pushToast('请填写举报原因', 'error');
+      return;
+    }
+    setSubmitting(true);
+    try {
+      await api('/reports', {
+        method: 'POST',
+        body: {
+          targetType,
+          targetId: targetId.trim(),
+          reason: trimmedReason,
+          description: description.trim(),
+        },
+      });
+      pushToast('举报已提交，管理员会尽快处理', 'success');
+      setTargetId('');
+      setReason('');
+      setDescription('');
+      await load();
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="panel mt-4 p-5">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-semibold text-[var(--text-0)]">举报与反馈</div>
+          <p className="mt-0.5 text-xs text-[var(--text-2)]">
+            遇到违规昵称、异常牌局或作弊嫌疑可在此提交举报，管理员处理后会记录处理备注。
+          </p>
+        </div>
+        <span className="text-xs text-[var(--text-2)]">我的举报 {reports.length} 条</span>
+      </div>
+
+      <form onSubmit={submit} className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="report-type">
+            举报类型
+          </label>
+          <select
+            id="report-type"
+            className="select"
+            value={targetType}
+            onChange={(e) => setTargetType(e.target.value as ReportTargetType)}
+          >
+            <option value="user">用户</option>
+            <option value="room">房间</option>
+            <option value="hand">牌局</option>
+            <option value="other">其他</option>
+          </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="report-target">
+            对象编号{targetType === 'other' ? '（可选）' : ''}
+          </label>
+          <input
+            id="report-target"
+            className="input"
+            maxLength={64}
+            placeholder={
+              targetType === 'user'
+                ? '玩家用户 ID'
+                : targetType === 'room'
+                  ? '房间号，例如 AB3K9Z'
+                  : targetType === 'hand'
+                    ? '牌局记录编号'
+                    : '可留空'
+            }
+            value={targetId}
+            onChange={(e) => setTargetId(e.target.value)}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="report-reason">
+            举报原因
+          </label>
+          <input
+            id="report-reason"
+            className="input"
+            maxLength={100}
+            placeholder="例如：言语辱骂、恶意拖延、疑似伙牌"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+          />
+        </div>
+        <div className="sm:col-span-2">
+          <label className="label" htmlFor="report-desc">
+            补充说明（可选）
+          </label>
+          <textarea
+            id="report-desc"
+            className="textarea min-h-[80px] resize-y"
+            maxLength={500}
+            placeholder="描述具体情况，便于管理员核实"
+            value={description}
+            onChange={(e) => setDescription(e.target.value)}
+          />
+        </div>
+        <div className="sm:col-span-2 flex justify-end">
+          <button type="submit" className="btn btn-primary" disabled={submitting}>
+            {submitting ? '提交中…' : '提交举报'}
+          </button>
+        </div>
+      </form>
+
+      <div className="mt-4 border-t border-white/5 pt-3">
+        {loading ? (
+          <div className="py-4 text-center text-sm text-[var(--text-2)]">加载举报记录…</div>
+        ) : reports.length === 0 ? (
+          <div className="py-4 text-center text-xs text-[var(--text-2)]">暂无举报记录</div>
+        ) : (
+          <div className="space-y-2">
+            {reports.map((r) => (
+              <div key={r.id} className="rounded-xl border border-white/[0.06] bg-black/20 px-3.5 py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className={REPORT_STATUS_BADGE[r.status]}>{REPORT_STATUS_LABEL[r.status]}</span>
+                  <span className="badge">{REPORT_TARGET_LABEL[r.targetType]}</span>
+                  {r.targetId && <span className="font-mono text-xs text-[var(--gold)]">{r.targetId}</span>}
+                  <span className="text-sm font-medium text-[var(--text-0)]">{r.reason}</span>
+                  <span className="ml-auto text-[11px] text-[var(--text-2)]">
+                    {formatDateTime(r.createdAt)}
+                  </span>
+                </div>
+                {r.description && (
+                  <p className="mt-1.5 text-xs leading-5 text-[var(--text-1)]">{r.description}</p>
+                )}
+                {r.status !== 'open' && (
+                  <div className="mt-1.5 text-[11px] leading-5 text-[var(--text-2)]">
+                    处理结果：{r.adminNote || REPORT_STATUS_LABEL[r.status]}
+                    {r.handledAt ? `（${formatDateTime(r.handledAt)}）` : ''}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </div>
   );
 }

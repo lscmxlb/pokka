@@ -287,6 +287,146 @@ export interface AdminUserRow extends PublicUser {
   banned: boolean;
 }
 
+export type BookingStatus = 'scheduled' | 'started' | 'cancelled' | 'expired';
+
+export interface RoomBooking {
+  id: string;
+  userId: string;
+  userName?: string;
+  title: string;
+  smallBlind: number;
+  bigBlind: number;
+  startingChips: number;
+  maxPlayers: number;
+  turnTimeoutSec: number;
+  allowRebuy: boolean;
+  isPrivate: boolean;
+  startAt: number;
+  endAt: number;
+  status: BookingStatus;
+  roomId: string | null;
+  remindedAt: number | null;
+  createdAt: number;
+}
+
+export type ClubRole = 'owner' | 'admin' | 'member';
+
+export interface ClubSummary {
+  id: string;
+  name: string;
+  description: string;
+  ownerId: string;
+  ownerName: string;
+  inviteCode: string | null;
+  memberCount: number;
+  myRole: ClubRole | null;
+  createdAt: number;
+}
+
+export interface ClubMemberInfo {
+  userId: string;
+  displayName: string;
+  avatar: string;
+  level: number;
+  levelName: string;
+  points: number;
+  role: ClubRole;
+  joinedAt: number;
+}
+
+export interface ClubRankingEntry {
+  rank: number;
+  userId: string;
+  displayName: string;
+  avatar: string;
+  level: number;
+  levelName: string;
+  points: number;
+  role: ClubRole;
+}
+
+export interface ClubDetail {
+  club: ClubSummary;
+  members: ClubMemberInfo[];
+  rankings: ClubRankingEntry[];
+}
+
+export type ReportStatus = 'open' | 'resolved' | 'rejected';
+export type ReportTargetType = 'user' | 'room' | 'hand' | 'other';
+
+export interface ReportItem {
+  id: string;
+  reporterId: string;
+  reporterName: string;
+  targetType: ReportTargetType;
+  targetId: string;
+  reason: string;
+  description: string;
+  status: ReportStatus;
+  adminNote: string;
+  handledById: string | null;
+  handledByName: string | null;
+  createdAt: number;
+  handledAt: number | null;
+}
+
+export interface Activity {
+  id: string;
+  title: string;
+  description: string;
+  enabled: boolean;
+  startAt: number | null;
+  endAt: number | null;
+  active: boolean;
+  createdAt: number;
+}
+
+export interface LoginDevice {
+  userId: string;
+  userName: string;
+  deviceId: string;
+  userAgent: string;
+  firstSeenAt: number;
+  lastSeenAt: number;
+}
+
+export interface RiskSameTableRow {
+  userIdA: string;
+  nameA: string;
+  userIdB: string;
+  nameB: string;
+  sharedHands: number;
+  sharedRooms: number;
+  lastPlayedAt: number;
+}
+
+export interface RiskWinRateRow {
+  userId: string;
+  displayName: string;
+  handsPlayed: number;
+  handsWon: number;
+  winRate: number;
+  netChips: number;
+  biggestWin: number;
+  abnormal: boolean;
+}
+
+export interface DashboardTrendPoint {
+  date: string;
+  newUsers: number;
+  hands: number;
+  pointsDelta: number;
+  walletVolume: number;
+}
+
+export interface AdminDashboard extends AdminOverview {
+  clubs: number;
+  scheduledBookings: number;
+  openReports: number;
+  activities: number;
+  trends: DashboardTrendPoint[];
+}
+
 export interface ServerToClientEvents {
   'lobby:rooms': (payload: { rooms: RoomSummary[] }) => void;
   'table:state': (payload: { state: ClientTableState }) => void;
@@ -294,6 +434,7 @@ export interface ServerToClientEvents {
   'table:error': (payload: { message: string }) => void;
   'table:toast': (payload: { message: string; kind: 'info' | 'success' | 'error' }) => void;
   'chat:message': (payload: ChatMessage) => void;
+  'booking:reminder': (payload: { booking: RoomBooking; roomId: string; message: string }) => void;
 }
 
 export interface ClientToServerEvents {

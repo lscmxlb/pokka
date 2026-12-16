@@ -1,8 +1,8 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { PublicUser, RoomSummary } from '@poker/protocol';
+import type { Activity, PublicUser, RoomBooking, RoomSummary } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
-import { formatChips, formatTime, phaseBadge } from '../lib/format';
+import { formatChips, formatDateTime, formatTime, phaseBadge } from '../lib/format';
 import { useAuthStore } from '../store/auth';
 import { useTableStore } from '../store/table';
 import { pushToast } from '../store/toast';
@@ -11,21 +11,61 @@ import { Modal } from '../components/Modal';
 const BLIND_PRESETS = [1, 2, 5, 10, 25, 50, 100, 200];
 const MAX_PLAYERS_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
 const TIMEOUT_OPTIONS = [15, 20, 30, 45, 60, 90, 120];
+const BOOKING_DURATION_OPTIONS = [30, 60, 90, 120, 180, 240];
+
+function pad2(n: number): string {
+  return String(n).padStart(2, '0');
+}
+
+function toLocalInput(ms: number): string {
+  const d = new Date(ms);
+  return `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}T${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+}
+
+function nextBookingSlot(): string {
+  const d = new Date(Date.now() + 5 * 60_000);
+  d.setSeconds(0, 0);
+  const rem = d.getMinutes() % 15;
+  if (rem !== 0) d.setMinutes(d.getMinutes() + (15 - rem));
+  return toLocalInput(d.getTime());
+}
+
+const BOOKING_STATUS_LABEL: Record<RoomBooking['status'], string> = {
+  scheduled: '待开始',
+  started: '已开始',
+  cancelled: '已取消',
+  expired: '已过期',
+};
 
 export function LobbyPage() {
   const user = useAuthStore((s) => s.user);
   const setUser = useAuthStore((s) => s.setUser);
   const rooms = useTableStore((s) => s.rooms);
+  const bookingReminder = useTableStore((s) => s.bookingReminder);
+  const clearBookingReminder = useTableStore((s) => s.clearBookingReminder);
   const navigate = useNavigate();
 
   const [announcement, setAnnouncement] = useState<{ text: string; enabled: boolean } | null>(null);
+  const [activities, setActivities] = useState<Activity[]>([]);
+  const [bookings, setBookings] = useState<RoomBooking[]>([]);
+  const [cancelingBookingId, setCancelingBookingId] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
   const [showCreate, setShowCreate] = useState(false);
+  const [showBooking, setShowBooking] = useState(false);
   const [showJoin, setShowJoin] = useState(false);
   const [joinCode, setJoinCode] = useState('');
   const [joinError, setJoinError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+
+  const loadBookings = async () => {
+    try {
+      const res = await api<{ bookings: RoomBooking[] }>('/bookings');
+      setBookings(res.bookings);
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    }
+  };
 
   useEffect(() => {
     let cancelled = false;
@@ -41,9 +81,11 @@ export function LobbyPage() {
           pushToast(errorMessage(err), 'error');
         }
       });
-    api<{ announcement: { text: string; enabled: boolean } }>('/settings')
+    api<{ announcement: { text: string; enabled: boolean }; activities?: Activity[] }>('/settings')
       .then((res) => {
-        if (!cancelled) setAnnouncement(res.announcement);
+        if (cancelled) return;
+        setAnnouncement(res.announcement);
+        setActivities(res.activities ?? []);
       })
       .catch(() => {});
     api<{ user: PublicUser }>('/me')
@@ -51,10 +93,29 @@ export function LobbyPage() {
         if (!cancelled) setUser(res.user);
       })
       .catch(() => {});
+    void loadBookings();
     return () => {
       cancelled = true;
     };
   }, [setUser]);
+
+  useEffect(() => {
+    if (bookingReminder) void loadBookings();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bookingReminder]);
+
+  const cancelBooking = async (id: string) => {
+    setCancelingBookingId(id);
+    try {
+      await api(`/bookings/${id}`, { method: 'DELETE' });
+      pushToast('预约已取消', 'success');
+      await loadBookings();
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setCancelingBookingId(null);
+    }
+  };
 
   const sortedRooms = useMemo(() => {
     return [...rooms].sort((a, b) => {
@@ -106,6 +167,48 @@ export function LobbyPage() {
         </div>
       )}
 
+      {bookingReminder && (
+        <div className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-[rgba(212,168,83,0.5)] bg-[var(--gold-soft)] px-4 py-3">
+          <span className="badge badge-gold shrink-0">预约提醒</span>
+          <p className="min-w-0 flex-1 text-sm leading-6 text-[#f0d9a6]">{bookingReminder.message}</p>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => navigate(`/table/${bookingReminder.roomId}`)}
+          >
+            进入牌桌
+          </button>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={clearBookingReminder}>
+            关闭
+          </button>
+        </div>
+      )}
+
+      {activities.length > 0 && (
+        <div className="mb-6 grid gap-3 sm:grid-cols-2">
+          {activities.map((activity) => (
+            <div
+              key={activity.id}
+              className="panel border-[rgba(143,211,255,0.22)] bg-[linear-gradient(135deg,rgba(143,211,255,0.09),rgba(0,0,0,0.15))] px-4 py-3"
+            >
+              <div className="flex items-center gap-2">
+                <span className="badge badge-blue shrink-0">活动</span>
+                <span className="truncate text-sm font-semibold text-[var(--text-0)]">{activity.title}</span>
+              </div>
+              {activity.description && (
+                <p className="mt-1.5 text-xs leading-5 text-[var(--text-1)]">{activity.description}</p>
+              )}
+              {(activity.startAt || activity.endAt) && (
+                <div className="mt-1.5 text-[11px] text-[var(--text-2)]">
+                  {activity.startAt ? formatDateTime(activity.startAt) : '即日起'} ~{' '}
+                  {activity.endAt ? formatDateTime(activity.endAt) : '长期有效'}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+
       <div className="mb-5 flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold tracking-[0.04em] text-[var(--text-0)]">
@@ -117,6 +220,9 @@ export function LobbyPage() {
           </p>
         </div>
         <div className="flex items-center gap-2">
+          <button type="button" className="btn" onClick={() => setShowBooking(true)}>
+            订房预约
+          </button>
           <button type="button" className="btn" onClick={() => setShowJoin(true)}>
             输入房号加入
           </button>
@@ -125,6 +231,82 @@ export function LobbyPage() {
           </button>
         </div>
       </div>
+
+      {bookings.length > 0 && (
+        <div className="panel mb-6 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <div className="text-sm font-semibold text-[var(--text-0)]">我的订房预约</div>
+              <p className="mt-0.5 text-xs text-[var(--text-2)]">
+                预约到点后会自动创建牌桌并通过站内消息提醒你进入。
+              </p>
+            </div>
+            <button type="button" className="btn btn-sm" onClick={() => setShowBooking(true)}>
+              + 新建预约
+            </button>
+          </div>
+          <div className="mt-3 grid gap-3 md:grid-cols-2">
+            {bookings.map((booking) => (
+              <div
+                key={booking.id}
+                className="rounded-xl border border-white/[0.06] bg-black/20 px-3.5 py-3"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="truncate text-sm font-semibold text-[var(--text-0)]">
+                      {booking.title}
+                    </div>
+                    <div className="mt-0.5 text-xs text-[var(--text-2)]">
+                      开始 {formatDateTime(booking.startAt)}
+                    </div>
+                  </div>
+                  <span
+                    className={`badge shrink-0 ${
+                      booking.status === 'scheduled'
+                        ? 'badge-gold'
+                        : booking.status === 'started'
+                          ? 'badge-green'
+                          : ''
+                    }`}
+                  >
+                    {BOOKING_STATUS_LABEL[booking.status]}
+                  </span>
+                </div>
+                <div className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-[var(--text-1)]">
+                  <span>
+                    盲注 {formatChips(booking.smallBlind)}/{formatChips(booking.bigBlind)}
+                  </span>
+                  <span>初始 {formatChips(booking.startingChips)}</span>
+                  <span>{booking.maxPlayers} 人</span>
+                  <span>{Math.round((booking.endAt - booking.startAt) / 60000)} 分钟</span>
+                  {booking.isPrivate && <span>私密</span>}
+                </div>
+                <div className="mt-2.5 flex items-center justify-end gap-2">
+                  {booking.status === 'scheduled' && (
+                    <button
+                      type="button"
+                      className="btn btn-danger btn-sm"
+                      disabled={cancelingBookingId === booking.id}
+                      onClick={() => void cancelBooking(booking.id)}
+                    >
+                      {cancelingBookingId === booking.id ? '取消中…' : '取消预约'}
+                    </button>
+                  )}
+                  {booking.status === 'started' && booking.roomId && (
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => navigate(`/table/${booking.roomId}`)}
+                    >
+                      进入牌桌 #{booking.roomId}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {!loaded ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
@@ -261,6 +443,16 @@ export function LobbyPage() {
 
       {showCreate && <CreateRoomModal onClose={() => setShowCreate(false)} />}
 
+      {showBooking && (
+        <BookingModal
+          onClose={() => setShowBooking(false)}
+          onCreated={() => {
+            setShowBooking(false);
+            void loadBookings();
+          }}
+        />
+      )}
+
       {deleteTarget && (
         <Modal
           title="关闭牌桌"
@@ -314,6 +506,244 @@ function InfoCell({
         {value}
       </div>
     </div>
+  );
+}
+
+function BookingModal({
+  onClose,
+  onCreated,
+}: {
+  onClose: () => void;
+  onCreated: () => void;
+}) {
+  const [title, setTitle] = useState('');
+  const [startAt, setStartAt] = useState(nextBookingSlot);
+  const [durationMin, setDurationMin] = useState(60);
+  const [smallBlind, setSmallBlind] = useState(10);
+  const [startingChips, setStartingChips] = useState(2000);
+  const [maxPlayers, setMaxPlayers] = useState(6);
+  const [turnTimeoutSec, setTurnTimeoutSec] = useState(30);
+  const [allowRebuy, setAllowRebuy] = useState(true);
+  const [isPrivate, setIsPrivate] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const bigBlind = smallBlind * 2;
+  const minChips = bigBlind * 20;
+
+  const onSmallBlindChange = (sb: number) => {
+    setSmallBlind(sb);
+    if (startingChips < sb * 2 * 20) setStartingChips(sb * 2 * 20);
+  };
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    const trimmed = title.trim();
+    if (!trimmed) {
+      setError('请填写预约名称');
+      return;
+    }
+    const startMs = new Date(startAt).getTime();
+    if (!Number.isFinite(startMs)) {
+      setError('请选择有效的开始时间');
+      return;
+    }
+    if (startMs < Date.now() - 1000) {
+      setError('预约开始时间需晚于当前时间');
+      return;
+    }
+    if (startingChips < minChips) {
+      setError(`初始筹码不能低于 20 倍大盲（${formatChips(minChips)}）`);
+      return;
+    }
+    setBusy(true);
+    try {
+      await api('/bookings', {
+        method: 'POST',
+        body: {
+          title: trimmed,
+          smallBlind,
+          startingChips,
+          maxPlayers,
+          turnTimeoutSec,
+          allowRebuy,
+          isPrivate,
+          startAt: startMs,
+          endAt: startMs + durationMin * 60_000,
+        },
+      });
+      pushToast(`预约已创建：${trimmed}`, 'success');
+      onCreated();
+    } catch (err) {
+      setError(errorMessage(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Modal title="订房预约" onClose={onClose} widthClass="max-w-xl">
+      <form onSubmit={submit} className="space-y-5">
+        <div>
+          <label className="label" htmlFor="booking-title">
+            预约名称
+          </label>
+          <input
+            id="booking-title"
+            className="input"
+            maxLength={30}
+            placeholder="例如：周末好友局"
+            value={title}
+            onChange={(e) => setTitle(e.target.value)}
+          />
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-[1.4fr_1fr]">
+          <div>
+            <label className="label" htmlFor="booking-start">
+              开始时间
+            </label>
+            <input
+              id="booking-start"
+              type="datetime-local"
+              className="input"
+              value={startAt}
+              onChange={(e) => setStartAt(e.target.value)}
+            />
+            <div className="mt-1 text-[11px] text-[var(--text-2)]">最多提前 7 天预约</div>
+          </div>
+          <div>
+            <label className="label" htmlFor="booking-duration">
+              预约时长
+            </label>
+            <select
+              id="booking-duration"
+              className="select"
+              value={durationMin}
+              onChange={(e) => setDurationMin(Number(e.target.value))}
+            >
+              {BOOKING_DURATION_OPTIONS.map((m) => (
+                <option key={m} value={m}>
+                  {m} 分钟
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <div className="label">盲注档位（小盲 / 大盲）</div>
+          <div className="grid grid-cols-4 gap-2">
+            {BLIND_PRESETS.map((sb) => (
+              <button
+                key={sb}
+                type="button"
+                onClick={() => onSmallBlindChange(sb)}
+                className={`rounded-lg border px-2 py-2 text-[13px] tabular-nums transition-colors ${
+                  smallBlind === sb
+                    ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                    : 'border-white/10 text-[var(--text-1)] hover:border-white/25 hover:text-[var(--text-0)]'
+                }`}
+              >
+                {formatChips(sb)} / {formatChips(sb * 2)}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-3">
+          <div>
+            <label className="label" htmlFor="booking-chips">
+              初始筹码
+            </label>
+            <input
+              id="booking-chips"
+              type="number"
+              className="input tabular-nums"
+              min={minChips}
+              max={200000}
+              step={100}
+              value={startingChips}
+              onChange={(e) => setStartingChips(Math.floor(Number(e.target.value) || 0))}
+            />
+            <div className="mt-1 text-[11px] text-[var(--text-2)]">
+              范围 {formatChips(minChips)} ~ 200,000
+            </div>
+          </div>
+          <div>
+            <label className="label" htmlFor="booking-max">
+              人数上限
+            </label>
+            <select
+              id="booking-max"
+              className="select"
+              value={maxPlayers}
+              onChange={(e) => setMaxPlayers(Number(e.target.value))}
+            >
+              {MAX_PLAYERS_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {n} 人
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label className="label" htmlFor="booking-timeout">
+              行动倒计时
+            </label>
+            <select
+              id="booking-timeout"
+              className="select"
+              value={turnTimeoutSec}
+              onChange={(e) => setTurnTimeoutSec(Number(e.target.value))}
+            >
+              {TIMEOUT_OPTIONS.map((n) => (
+                <option key={n} value={n}>
+                  {n} 秒
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap gap-x-6 gap-y-3">
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--text-1)]">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-[#d4a853]"
+              checked={allowRebuy}
+              onChange={(e) => setAllowRebuy(e.target.checked)}
+            />
+            允许牌局间隙补码
+          </label>
+          <label className="flex cursor-pointer items-center gap-2 text-sm text-[var(--text-1)]">
+            <input
+              type="checkbox"
+              className="h-4 w-4 accent-[#d4a853]"
+              checked={isPrivate}
+              onChange={(e) => setIsPrivate(e.target.checked)}
+            />
+            私密牌桌（不显示在大厅）
+          </label>
+        </div>
+
+        <div className="rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs leading-5 text-[var(--text-2)]">
+          到点后系统会自动以你的名义创建牌桌，并通过站内消息提醒你进入；预约开始前可随时取消。
+        </div>
+
+        {error && <div className="field-error">{error}</div>}
+
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button type="button" className="btn" onClick={onClose}>
+            取消
+          </button>
+          <button type="submit" className="btn btn-gold-fill" disabled={busy}>
+            {busy ? '预约中…' : '确认预约'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 

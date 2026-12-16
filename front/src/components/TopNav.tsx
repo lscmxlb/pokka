@@ -8,6 +8,7 @@ import { Avatar } from './Avatar';
 
 const NAV_ITEMS = [
   { to: '/', label: '大厅', end: true },
+  { to: '/clubs', label: '俱乐部' },
   { to: '/rankings', label: '排行榜' },
   { to: '/items', label: '道具' },
   { to: '/wallet', label: '钱包' },
