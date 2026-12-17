@@ -13,8 +13,8 @@ import { PlayingCard } from '../components/PlayingCard';
 import { Seat } from '../components/Seat';
 import {
   isSoundMuted,
-  playChipDropSound,
-  playCollectSound,
+  playChipCollectSound,
+  playChipPushSound,
   playDealSound,
   setSoundMuted as persistSoundMuted,
   unlockSound,
@@ -363,7 +363,7 @@ export function TablePage() {
             return { from, to: center, amount, delay: 280 + idx * 50, duration: 560 };
           }),
         );
-        playCollectSound(260, 0.55);
+        playChipCollectSound(260, 0.55);
       }
     }
 
@@ -385,7 +385,7 @@ export function TablePage() {
           return { from: center, to, amount: Math.max(1, Math.round(amount)), delay: baseDelay, duration: 760 };
         }),
       );
-      playCollectSound(streetAdvanced ? 680 : baseDelay - 40, 1);
+      playChipCollectSound(streetAdvanced ? 680 : baseDelay - 40, 1);
       return;
     }
 
@@ -406,7 +406,7 @@ export function TablePage() {
       }
       if (arrivals.length > 0) {
         pushFx(arrivals);
-        playChipDropSound(Math.min(4, arrivals.length + 1), 0, 0.95);
+        playChipPushSound(Math.min(4, arrivals.length + 1), 0, 0.95);
       }
     }
   }, [activeTable, isMobile, compactLandscape, viewerId]);

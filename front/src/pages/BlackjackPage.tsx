@@ -33,8 +33,8 @@ import { PlayingCard } from '../components/PlayingCard';
 import { DealerFigure, type DealerAction } from '../components/DealerFigure';
 import {
   isSoundMuted,
-  playChipDropSound,
-  playCollectSound,
+  playChipCollectSound,
+  playChipPushSound,
   playDealSound,
   setSoundMuted as persistSoundMuted,
   unlockSound,
@@ -502,14 +502,14 @@ export function BlackjackPage() {
       triggerDealerAction('reveal', 900);
     }
     if (snap.phase === 'settled' && prev.phase !== 'settled') {
-      playCollectSound(180, 0.9);
+      playChipCollectSound(180, 0.9);
       triggerDealerAction('payout', 900);
     }
     let betIncreased = false;
     for (const p of active.players) {
       if ((snap.bets[p.id] ?? 0) > (prev.bets[p.id] ?? 0)) betIncreased = true;
     }
-    if (betIncreased) playChipDropSound(3, 0, 0.85);
+    if (betIncreased) playChipPushSound(3, 0, 0.85);
   }, [active]);
 
   useEffect(() => {
