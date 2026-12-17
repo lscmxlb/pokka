@@ -914,6 +914,10 @@ input[type="range"].slider::-moz-range-thumb {
     height: clamp(520px, 72vh, 620px);
     min-height: 520px;
   }
+  .bj-stage.bj-stage-3d {
+    height: clamp(360px, 44vh, 440px);
+    min-height: 360px;
+  }
 }
 .bj-felt-wrap {
   position: absolute;
@@ -1194,4 +1198,57 @@ input[type="range"].slider::-moz-range-thumb {
   border-color: var(--gold);
   background: var(--gold-soft);
   color: var(--gold);
+}
+
+/* ===== Mobile landscape mode ===== */
+@media (orientation: landscape) and (max-height: 500px) {
+  .table-stage:not(.bj-stage),
+  .bj-stage.bj-stage-3d {
+    height: calc(100vh - 86px) !important;
+    min-height: 0 !important;
+  }
+  header .btn {
+    min-height: 32px;
+    padding: 4px 9px;
+    font-size: 12px;
+  }
+}
+body.force-landscape {
+  overflow: hidden;
+  background: #04100b;
+}
+body.force-landscape #root {
+  position: fixed;
+  top: 0;
+  left: 0;
+  width: 100vh;
+  width: 100dvh;
+  height: 100vw;
+  height: 100dvw;
+  min-height: 0 !important;
+  overflow-x: hidden;
+  overflow-y: auto;
+  transform-origin: top left;
+  transform: rotate(90deg) translateY(-100%);
+  background: #05120d;
+  z-index: 100;
+  -webkit-overflow-scrolling: touch;
+}
+body.force-landscape #root > div {
+  min-height: 0 !important;
+}
+body.force-landscape .table-stage:not(.bj-stage),
+body.force-landscape .bj-stage.bj-stage-3d {
+  height: calc(100dvw - 98px) !important;
+  min-height: 0 !important;
+}
+body.force-landscape header .btn {
+  min-height: 32px;
+  padding: 4px 9px;
+  font-size: 12px;
+}
+body.force-landscape header > div {
+  padding-top: 4px;
+  padding-bottom: 4px;
+  gap: 4px 8px;
 }

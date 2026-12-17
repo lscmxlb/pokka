@@ -45,6 +45,7 @@ import {
   saveTableSkin,
   type TableSkin,
 } from '../lib/table3d';
+import { useMobileLandscape } from '../lib/useMobileLandscape';
 import { ChatPanel } from './TablePage';
 
 const BlackjackTable3D = lazy(() => import('../components/BlackjackTable3D'));
@@ -306,6 +307,25 @@ export function BlackjackPage() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+
+  const [compact3d, setCompact3d] = useState(() =>
+    typeof window !== 'undefined' &&
+    window.matchMedia('(max-width: 767px), (max-height: 500px)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px), (max-height: 500px)');
+    const onChange = () => setCompact3d(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+  const [isTouchDevice] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+  );
+  const {
+    active: landscapeMode,
+    enter: enterLandscape,
+    exit: exitLandscape,
+  } = useMobileLandscape();
 
   const [roomInfo, setRoomInfo] = useState<RoomSummary | null>(null);
   const [roomLoading, setRoomLoading] = useState(true);
@@ -713,6 +733,21 @@ export function BlackjackPage() {
             >
               {skinCapability.supported ? (use3D ? '3D 牌桌 · 切至 2D' : '2D 牌桌 · 切至 3D') : '2D 兼容模式'}
             </button>
+            {(isMobile || isTouchDevice) && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  if (landscapeMode) void exitLandscape();
+                  else void enterLandscape();
+                }}
+                title="切换横屏查看牌桌"
+                aria-pressed={landscapeMode}
+                data-testid="landscape-toggle"
+              >
+                {landscapeMode ? '退出横屏' : '横屏'}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
@@ -771,7 +806,7 @@ export function BlackjackPage() {
           </div>
         )}
 
-        <div className="bj-stage table-stage relative mx-auto w-full max-w-[1320px] select-none">
+        <div className={`bj-stage table-stage relative mx-auto w-full max-w-[1320px] select-none${use3D ? ' bj-stage-3d' : ''}`}>
           {use3D ? (
             <>
               <div className="absolute inset-0 overflow-hidden rounded-[28px]">
@@ -788,6 +823,7 @@ export function BlackjackPage() {
                     feltDark={feltColors.feltDark}
                     dealerAction={dealerAction}
                     onFallback={handle3DFallback}
+                    compact={compact3d}
                   />
                 </Suspense>
               </div>
@@ -1060,6 +1096,28 @@ export function BlackjackPage() {
                   </span>
                 )}
               </div>
+              {viewerCards && viewerCards.hands.length > 0 && (
+                <div className="mt-2 flex flex-wrap items-start gap-x-4 gap-y-2" data-testid="bj-my-cards">
+                  {viewerCards.hands.map((h, i) => (
+                    <div key={i} className="flex items-end gap-1.5">
+                      <div className="flex items-center gap-1">
+                        {h.cards.map((c, ci) => (
+                          <PlayingCard
+                            key={`${active.roundNumber}-${i}-${ci}-${c}`}
+                            card={c}
+                            size="lg"
+                            animate
+                            className="bj-deal-card"
+                          />
+                        ))}
+                      </div>
+                      {viewerCards.hands.length > 1 && (
+                        <span className="badge badge-gold !py-0">第 {i + 1} 手</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
               <div className="mt-1.5 text-[11px] text-[var(--text-2)]">
                 {me
                   ? `我的筹码 ◉ ${formatChips(me.stack)} · 本局下注 ${formatChips(me.bet)} · 本局盈亏 ${formatSigned(me.net)}`

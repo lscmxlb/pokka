@@ -21,6 +21,7 @@ interface BlackjackTable3DProps {
   feltDark: string;
   dealerAction: DealerAction;
   onFallback: (reason: string) => void;
+  compact?: boolean;
 }
 
 interface DealAnim {
@@ -41,6 +42,8 @@ const CARD_H = 0.504;
 const CARD_Y = 0.108;
 const DEALER_SCALE = 1.04;
 const PLAYER_SCALE = 0.58;
+const DEALER_SCALE_COMPACT = 1.16;
+const PLAYER_SCALE_COMPACT = 0.78;
 const CHIP_R = 0.095;
 const CHIP_H = 0.026;
 const CHIP_Y_STEP = 0.028;
@@ -54,6 +57,11 @@ const MAX_HANDS = 2;
 const MAX_HAND_CARDS = 10;
 const MAX_DEALER_CARDS = 12;
 const CAM_LOOK = new THREE.Vector3(0, 0.5, -0.16);
+const CAM_DIR_HOME = new THREE.Vector3(0, 1.52, 3.42).normalize();
+const CAM_DIST_HOME = 3.82;
+const CAM_LOOK_COMPACT = new THREE.Vector3(0, 0.52, -0.12);
+const CAM_DIR_COMPACT = new THREE.Vector3(0, 1.9, 3.15).normalize();
+const CAM_DIST_COMPACT = 4.75;
 
 function gameLabelTexture(): THREE.CanvasTexture {
   const W = 1024;
@@ -192,6 +200,7 @@ export default function BlackjackTable3D({
   feltDark,
   dealerAction,
   onFallback,
+  compact = false,
 }: BlackjackTable3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onFallbackRef = useRef(onFallback);
@@ -202,6 +211,7 @@ export default function BlackjackTable3D({
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
     camDir: THREE.Vector3;
+    camLook: THREE.Vector3;
     camDist: number;
     feltMat: THREE.MeshStandardMaterial;
     dealerGroup: THREE.Group;
@@ -237,6 +247,13 @@ export default function BlackjackTable3D({
     actionRef.current = { action: dealerAction, since: performance.now() };
   }, [dealerAction]);
 
+  const compactRef = useRef(compact);
+  const resizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    compactRef.current = compact;
+    resizeRef.current?.();
+  }, [compact]);
+
   // Initialize scene once.
   useEffect(() => {
     const container = containerRef.current;
@@ -260,10 +277,11 @@ export default function BlackjackTable3D({
 
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(36, 16 / 9, 0.1, 90);
-    const camDir = new THREE.Vector3(0, 1.52, 3.42).normalize();
-    let camDist = 3.82;
-    camera.position.copy(CAM_LOOK).addScaledVector(camDir, camDist);
-    camera.lookAt(CAM_LOOK);
+    const camDir = CAM_DIR_HOME.clone();
+    const camLook = CAM_LOOK.clone();
+    let camDist = CAM_DIST_HOME;
+    camera.position.copy(camLook).addScaledVector(camDir, camDist);
+    camera.lookAt(camLook);
 
     const pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new RoomEnvironment();
@@ -511,14 +529,24 @@ export default function BlackjackTable3D({
       const h = Math.max(1, container.clientHeight);
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      const isCompact = compactRef.current;
+      const look = isCompact ? CAM_LOOK_COMPACT : CAM_LOOK;
+      const dir = isCompact ? CAM_DIR_COMPACT : CAM_DIR_HOME;
+      camLook.copy(look);
+      camDir.copy(dir);
       const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
       const needWidth = 1.72 / (tanHalf * Math.max(0.45, camera.aspect));
-      camDist = Math.max(3.82, needWidth);
-      if (sceneRef.current) sceneRef.current.camDist = camDist;
-      camera.position.copy(CAM_LOOK).addScaledVector(camDir, camDist);
-      camera.lookAt(CAM_LOOK);
+      camDist = Math.max(isCompact ? CAM_DIST_COMPACT : CAM_DIST_HOME, needWidth);
+      if (sceneRef.current) {
+        sceneRef.current.camDist = camDist;
+        sceneRef.current.camLook.copy(camLook);
+        sceneRef.current.camDir.copy(camDir);
+      }
+      camera.position.copy(look).addScaledVector(dir, camDist);
+      camera.lookAt(look);
       camera.updateProjectionMatrix();
     };
+    resizeRef.current = resize;
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(container);
@@ -528,6 +556,7 @@ export default function BlackjackTable3D({
       scene,
       camera,
       camDir,
+      camLook,
       camDist,
       feltMat,
       dealerGroup,
@@ -562,10 +591,10 @@ export default function BlackjackTable3D({
       const dt = Math.min(0.06, Math.max(0.001, (nowMs - lastFrame) / 1000));
       lastFrame = nowMs;
       const t = (nowMs - started) / 1000;
-      camera.position.copy(CAM_LOOK).addScaledVector(ctx.camDir, ctx.camDist);
+      camera.position.copy(ctx.camLook).addScaledVector(ctx.camDir, ctx.camDist);
       camera.position.x += Math.sin(t * 0.35) * 0.055;
       camera.position.y += Math.sin(t * 0.5) * 0.025;
-      camera.lookAt(CAM_LOOK);
+      camera.lookAt(ctx.camLook);
 
       const act = actionRef.current;
       const elapsed = nowMs - act.since;
@@ -634,6 +663,7 @@ export default function BlackjackTable3D({
     return () => {
       cancelAnimationFrame(frameId);
       observer.disconnect();
+      resizeRef.current = null;
       renderer.domElement.removeEventListener('webglcontextlost', onContextLost);
       renderer.dispose();
       if (renderer.domElement.parentNode === container) container.removeChild(renderer.domElement);
@@ -743,6 +773,7 @@ export default function BlackjackTable3D({
     // Dealer cards.
     const dealerY = CARD_Y + 0.008;
     const dealerZ = -0.24;
+    const dealerScale = compact ? DEALER_SCALE_COMPACT : DEALER_SCALE;
     const dealerItems: Array<{ key: string; card: string; faceDown: boolean }> = [];
     if (state.phase !== 'waiting' && state.phase !== 'betting') {
       state.dealerCards.forEach((card, i) => {
@@ -752,39 +783,41 @@ export default function BlackjackTable3D({
         dealerItems.push({ key: 'd:1', card: '', faceDown: true });
       }
     }
-    const dealerStep = 0.36 * DEALER_SCALE;
+    const dealerStep = 0.36 * dealerScale;
     dealerItems.forEach((item, i) => {
       const mesh = ctx.dealerCardMeshes[i];
       if (!mesh) return;
       const x = (i - (dealerItems.length - 1) / 2) * dealerStep;
       const target = new THREE.Vector3(x, dealerY + i * 0.002, dealerZ);
-      scheduleDeal(mesh, item.key, item.card, item.faceDown, target, (i - (dealerItems.length - 1) / 2) * 0.02, DEALER_SCALE, 60 + i * 70);
+      scheduleDeal(mesh, item.key, item.card, item.faceDown, target, (i - (dealerItems.length - 1) / 2) * 0.02, dealerScale, 60 + i * 70);
       nextMap.set(item.key, item.faceDown ? '__back__' : item.card);
     });
 
     // Player cards.
+    const playerScale = compact ? PLAYER_SCALE_COMPACT : PLAYER_SCALE;
     const seatCount = Math.max(2, state.maxPlayers);
     for (const p of state.players) {
       if (p.seatIndex < 0 || p.seatIndex >= MAX_SEATS) continue;
       const pos = seatPosition(p.seatIndex, state.maxPlayers, seatCount);
       const showCards = state.phase !== 'waiting' && state.phase !== 'betting';
-      const baseX = pos.x * 0.86;
-      const baseZ = pos.z * 0.8;
+      const baseX = pos.x * (compact ? 0.84 : 0.86);
+      const baseZ = pos.z * (compact ? 0.64 : 0.8);
       const handCount = p.hands.length;
       p.hands.forEach((hand, hi) => {
         if (hi >= MAX_HANDS) return;
         if (!showCards) return;
         const len = Math.min(hand.cards.length, MAX_HAND_CARDS);
-        const step = 0.14 * PLAYER_SCALE * 1.5;
-        const handShift = handCount > 1 ? (hi === 0 ? -0.23 : 0.23) : 0;
+        const step = CARD_W * playerScale * (compact ? 0.7 : 0.62);
+        const handShift =
+          handCount > 1 ? (hi === 0 ? -1 : 1) * CARD_W * playerScale * (compact ? 0.95 : 1.1) : 0;
         hand.cards.slice(0, len).forEach((card, ci) => {
           const mesh = ctx.playerCardMeshes[p.seatIndex][hi][ci];
           if (!mesh) return;
           const x = baseX + handShift + (ci - (len - 1) / 2) * step;
           const target = new THREE.Vector3(x, CARD_Y + 0.004 + ci * 0.0022 + hi * 0.01, baseZ);
-          const rotZ = (ci - (len - 1) / 2) * 0.028;
+          const rotZ = (ci - (len - 1) / 2) * (compact ? 0.018 : 0.028);
           const key = `p:${p.seatIndex}:${hi}:${ci}`;
-          scheduleDeal(mesh, key, card, false, target, rotZ, PLAYER_SCALE, 70 + ci * 55 + hi * 40);
+          scheduleDeal(mesh, key, card, false, target, rotZ, playerScale, 70 + ci * 55 + hi * 40);
           nextMap.set(key, card);
         });
       });
@@ -835,8 +868,8 @@ export default function BlackjackTable3D({
       const sprite = new THREE.Sprite(
         new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false }),
       );
-      sprite.position.set(pos.x, 0.24, pos.z + 0.22);
-      sprite.scale.set(0.46, 0.176, 1);
+      sprite.position.set(pos.x, compact ? 0.22 : 0.24, pos.z + (compact ? 0.32 : 0.22));
+      sprite.scale.set(compact ? 0.42 : 0.46, compact ? 0.16 : 0.176, 1);
       seatGroup.add(sprite);
 
       if (p.bet > 0) {
@@ -867,7 +900,7 @@ export default function BlackjackTable3D({
         });
       }
     }
-  }, [state, felt, feltDark]);
+  }, [state, felt, feltDark, compact]);
 
   return (
     <div

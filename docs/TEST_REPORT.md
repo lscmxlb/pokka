@@ -369,6 +369,14 @@ npm run build       # Web 生产构建 + Server 构建前类型检查
 - 验证：本地 1440×980 桌面与 390×844 移动端 2D 截图确认荷官位于牌桌后沿、桌沿自然遮挡下身，庄家牌、玩家座位、下注胶囊与底部操作栏均无重叠；类型检查、构建通过，`npx vitest run` 12 个测试文件 72 用例通过（本地测试期间发现共享数据库被本地 dev 后端的常驻电脑房干扰，停止本地 dev 后端并清空本地测试库后全量通过，与本次前端改动无关）。
 - 线上验证：同步 `front/src`、`docs` 与 `front/dist` 后在线上创建 21 点房并使用 2D 皮肤，headless Chromium 1440×980 截图确认荷官站在牌桌后沿、下身被桌沿遮挡、庄家牌区与玩家座位无重叠，控制台无错误；清理前备份 `poker_platform_20261217_174222.sql`，删除冒烟房间、局记录、游客及钱包流水后残留均为 0。
 
+### 3.19 v1.9.4 移动端 21 点 3D 牌面清晰化与横屏按钮
+
+- 现象：手机竖屏 21 点 3D 牌桌相机被窄宽度拉远，玩家牌仅约 24px 宽且低仰角压扁，看不清牌面；同时 21 点与德州牌桌在手机端缺少横屏入口。
+- 修复：`BlackjackTable3D` 新增 `compact` 移动/矮视口模式（`max-width: 767px` 或 `max-height: 500px`），提高相机仰角（约 31°）、放大玩家牌（0.58→0.78）与庄家牌（1.04→1.16）、玩家牌内收避让名牌；横屏宽视口下相机距离提升至 4.75 保证牌桌底部与荷官都完整入镜。`BlackjackPage` 新增「我的手牌」大牌面区域（复用德州 `PlayingCard size="lg"` 展示自己的手牌，分牌显示「第 N 手」），与 3D 牌桌同屏显示；移动端 3D 舞台高度收紧到 `clamp(360px, 44vh, 440px)`，2D 舞台保持原高度避免 2D 布局回退。
+- 横屏按钮：新增 `front/src/lib/useMobileLandscape.ts`，优先 `requestFullscreen` + `screen.orientation.lock('landscape')`（Android Chrome 等可用），不支持时以 `body.force-landscape` CSS 旋转 90° 回退（修正 `#root` 的 `min-height` 覆盖问题）；监听 `fullscreenchange`/`orientationchange`/`resize` 自动同步，自然横屏不旋转。21 点与德州牌桌头部在移动/触屏设备显示「横屏 / 退出横屏」按钮（`data-testid="landscape-toggle"`），桌面端不显示；补充短横屏与强制横屏下舞台高度、顶栏紧凑样式。
+- 本地走查（390×844 与 844×390，headless Chromium + SwiftShader）：21 点竖屏 3D 底部大牌面清晰显示手牌（如 J♥8♣ / A♦Q♥），3D 牌桌玩家牌与庄家牌明显放大；点击「横屏」后 `body.force-landscape` 生效、布局宽高 844×390、按钮变为「退出横屏」且可正常退出；强制横屏与自然横屏 21 点/德州 3D 截图确认荷官、牌桌、座位与筹码完整无裁切；21 点 2D 竖屏布局无回退；桌面 1440×980 21 点 3D 正常且不显示横屏按钮；全程 console/pageerror 与 4xx/5xx 均为 0。
+- 回归：`npm run typecheck`、`npm run build --workspace front` 通过；停止本地 dev 后端并清空本地测试库后 `npx vitest run` 12 个测试文件 72 个用例全部通过。
+
 ## 4. 缺陷修复记录
 
 | # | 问题 | 原因 | 修复 | 验证 |

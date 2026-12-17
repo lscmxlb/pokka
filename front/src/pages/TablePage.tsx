@@ -25,6 +25,7 @@ import {
   saveTableSkin,
   type TableSkin,
 } from '../lib/table3d';
+import { useMobileLandscape } from '../lib/useMobileLandscape';
 
 const Table3D = lazy(() => import('../components/Table3D'));
 
@@ -94,6 +95,14 @@ export function TablePage() {
     mq.addEventListener('change', onChange);
     return () => mq.removeEventListener('change', onChange);
   }, []);
+  const [isTouchDevice] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
+  );
+  const {
+    active: landscapeMode,
+    enter: enterLandscape,
+    exit: exitLandscape,
+  } = useMobileLandscape();
   const catalogItems = useCatalogStore((s) => s.items);
   const themeItem = findItem(catalogItems, user?.equippedTheme);
   const feltStyle = themeItem
@@ -643,6 +652,21 @@ export function TablePage() {
             >
               {skinCapability.supported ? (use3D ? '3D 牌桌 · 切至 2D' : '2D 牌桌 · 切至 3D') : '2D 兼容模式'}
             </button>
+            {(isMobile || isTouchDevice) && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  if (landscapeMode) void exitLandscape();
+                  else void enterLandscape();
+                }}
+                title="切换横屏查看牌桌"
+                aria-pressed={landscapeMode}
+                data-testid="landscape-toggle"
+              >
+                {landscapeMode ? '退出横屏' : '横屏'}
+              </button>
+            )}
             <button
               type="button"
               className="btn btn-ghost btn-sm"
