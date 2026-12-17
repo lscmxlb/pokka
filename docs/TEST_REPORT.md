@@ -350,6 +350,12 @@ npm run build       # Web 生产构建 + Server 构建前类型检查
 - 本地桌面 1280×900 走查（`/tmp/bj-shot.cjs`）：创建 21 点公开房并进入 3D 牌桌，截图确认 3D 荷官比例与桌沿衔接自然、顶部渐隐无硬切边；玩家牌缩小为 0.58 倍并调整底座与筹码位置后，5 个座位牌面不再互相重叠且名牌不遮挡牌面；牌面点数/花色与筹码面额清晰可辨，筹码叠放带阴影与金属受光；切 2D 后写实荷官（196px）位于牌桌上方、发牌区与座位正常。
 - 本地移动端 390×844 走查（`/tmp/bj-mobile.cjs`）：2D 写实荷官完整显示且座位不重叠；3D 荷官、牌桌、筹码与名牌正常渲染，无页面错误。
 - 回归：`npx tsc --noEmit -p front/tsconfig.json`、`npx tsc --noEmit -p back/tsconfig.json`、`npm run build --workspace front` 通过；`npx vitest run` 12 个测试文件 72 个用例全部通过。
+### 3.16 v1.9.1 线上部署冒烟验证
+
+- 部署：服务器同步 `front/src`、`docs`、`README.md` 与构建产物 `front/dist`；首页引用 `assets/index-CduoPNY0.js` / `assets/index-BwppOQzX.css`（含新 WebP 荷官素材），`/api/health` 返回 `{"ok":true}`，HTTPS 200。本次仅前端静态资源与素材变更，后端无需重建。
+- 冒烟：headless Chromium 线上创建 21 点公开房并入座，3D 牌桌显示写实荷官（不露脸）、共享德州高清牌面与经典四色筹码、5 个座位布局无重叠；下注后荷官逐张发牌；切 2D 正常；历史页「21点」显示本局（庄家 Blackjack 和局，盈亏 0）；控制台无错误。
+- 清理：清理前备份 `poker_platform_20261217_164636.sql`，删除冒烟房间、2 条 21 点局记录、1 名游客及其钱包流水，复核房间/局记录/用户/钱包/积分残留均为 0。
+
 
 ## 4. 缺陷修复记录
 
