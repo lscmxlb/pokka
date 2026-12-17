@@ -90,7 +90,7 @@ export function Seat({
   return (
     <div
       className="absolute z-10 w-[96px] -translate-x-1/2 -translate-y-1/2 sm:w-[122px]"
-      style={{ left: `${x}%`, top: `${y}%` }}
+      style={{ left: `clamp(48px, ${x}%, calc(100% - 48px))`, top: `${y}%` }}
     >
       <div
         className={`relative flex flex-col items-center rounded-xl px-1.5 py-1.5 transition-all duration-200 ${
@@ -99,7 +99,7 @@ export function Seat({
           folded || waitingNextHand ? 'opacity-65' : ''
         } ${folded && !waitingNextHand ? 'grayscale' : ''}`}
       >
-        <div className="mb-1 flex h-[30px] items-center justify-center gap-1 sm:h-[34px]">
+        <div className="mb-1 flex h-[38px] items-center justify-center gap-1 sm:h-[40px]">
           {cardsVisible ? (
             player.holeCards!.map((c, i) => <PlayingCard key={i} card={c} size="xs" />)
           ) : showFaceDown ? (

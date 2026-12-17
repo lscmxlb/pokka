@@ -2,12 +2,31 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import type { ClientTableState } from '@poker/protocol';
 import { cardRank, cardSuit, isRedCard } from '../lib/format';
+import { cardPips, FACE_RANK_NAME, isFaceRank } from '../lib/cards';
+import { breakdownChips, CHIP_DENOMS } from '../lib/chips';
 
 interface Table3DProps {
   state: ClientTableState;
   felt: string;
   feltDark: string;
   onFallback: (reason: string) => void;
+}
+
+interface DealAnim {
+  mesh: THREE.Mesh;
+  start: number;
+  from: THREE.Vector3;
+  to: THREE.Vector3;
+  rotZFrom: number;
+  rotZTo: number;
+  scaleFrom: number;
+  scaleTo: number;
+}
+
+interface DropAnim {
+  mesh: THREE.Mesh;
+  baseY: number;
+  start: number;
 }
 
 const CARD_W = 0.3;
@@ -74,29 +93,124 @@ function cardTexture(card: string | null, faceDown = false): THREE.CanvasTexture
     } else {
       roundedRect(ctx, 6, 6, 244, 348, 26);
       const grad = ctx.createLinearGradient(0, 0, 0, 360);
-      grad.addColorStop(0, '#fffdf6');
-      grad.addColorStop(1, '#efe7d4');
+      grad.addColorStop(0, '#fffdf8');
+      grad.addColorStop(1, '#efe8d6');
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.strokeStyle = '#c9bd9e';
       ctx.lineWidth = 4;
       ctx.stroke();
+
       const red = isRedCard(card!);
       const ink = red ? '#c0392b' : '#1d2321';
-      ctx.fillStyle = ink;
       const rank = cardRank(card!);
       const suit = cardSuit(card!);
-      ctx.font = 'bold 72px Georgia, serif';
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'top';
-      ctx.fillText(rank, 24, 20);
-      ctx.font = 'bold 62px Georgia, serif';
-      ctx.fillText(suit, 30, 92);
-      ctx.font = 'bold 148px Georgia, serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(suit, 128, 218);
+      ctx.fillStyle = ink;
+
+      const drawCorner = (x: number, y: number, flip: boolean) => {
+        ctx.save();
+        ctx.translate(x, y);
+        if (flip) ctx.rotate(Math.PI);
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 40px Georgia, serif';
+        ctx.fillText(rank, 0, -8);
+        ctx.font = 'bold 34px Georgia, serif';
+        ctx.fillText(suit, 0, 28);
+        ctx.restore();
+      };
+      drawCorner(40, 46, false);
+      drawCorner(216, 314, true);
+
+      if (rank === 'A') {
+        ctx.font = 'bold 136px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(suit, 128, 180);
+      } else if (isFaceRank(rank)) {
+        roundedRect(ctx, 58, 64, 140, 232, 16);
+        ctx.fillStyle = red ? 'rgba(192, 57, 43, 0.07)' : 'rgba(29, 35, 33, 0.06)';
+        ctx.fill();
+        ctx.strokeStyle = ink;
+        ctx.lineWidth = 3;
+        ctx.stroke();
+        roundedRect(ctx, 66, 72, 124, 216, 11);
+        ctx.strokeStyle = 'rgba(212, 168, 83, 0.55)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = 'bold 26px Georgia, serif';
+        ctx.fillText(suit, 128, 100);
+        ctx.font = 'bold 88px Georgia, serif';
+        ctx.fillText(rank, 128, 176);
+        ctx.font = 'bold 17px Georgia, serif';
+        ctx.fillText(FACE_RANK_NAME[rank], 128, 232);
+        ctx.font = 'bold 22px Georgia, serif';
+        ctx.fillText(suit, 128, 264);
+      } else {
+        const left = 48;
+        const right = 208;
+        const top = 52;
+        const bottom = 308;
+        ctx.font = 'bold 44px Georgia, serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        for (const pip of cardPips(card!)) {
+          ctx.save();
+          ctx.translate(
+            left + (pip.x / 100) * (right - left),
+            top + (pip.y / 100) * (bottom - top),
+          );
+          if (pip.invert) ctx.rotate(Math.PI);
+          ctx.fillStyle = ink;
+          ctx.fillText(suit, 0, 0);
+          ctx.restore();
+        }
+      }
     }
+  }
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.anisotropy = 4;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+function chipFaceTexture(denomValue: number): THREE.CanvasTexture {
+  const denom = CHIP_DENOMS.find((d) => d.value === denomValue) ?? CHIP_DENOMS[CHIP_DENOMS.length - 1];
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 128;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, 128, 128);
+    ctx.beginPath();
+    ctx.arc(64, 64, 60, 0, Math.PI * 2);
+    ctx.fillStyle = denom.color;
+    ctx.fill();
+    ctx.save();
+    ctx.setLineDash([12, 9]);
+    ctx.lineWidth = 8;
+    ctx.strokeStyle = denom.ring;
+    ctx.beginPath();
+    ctx.arc(64, 64, 52, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    ctx.beginPath();
+    ctx.arc(64, 64, 34, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = denom.ring;
+    ctx.stroke();
+    ctx.fillStyle = denom.ink;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const fontSize = denom.label.length >= 3 ? 23 : 28;
+    ctx.font = `bold ${fontSize}px Arial, sans-serif`;
+    ctx.fillText(denom.label, 64, 66);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
@@ -142,11 +256,18 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     holeMeshes: THREE.Mesh[];
     chipGeo: THREE.CylinderGeometry;
     baseGeo: THREE.CylinderGeometry;
-    chipMats: THREE.MeshStandardMaterial[];
+    chipMats: Map<number, THREE.Material[]>;
     turnMat: THREE.MeshStandardMaterial;
     foldedMat: THREE.MeshStandardMaterial;
+    dealAnims: DealAnim[];
+    fallingChips: DropAnim[];
   } | null>(null);
   const textureCache = useRef(new Map<string, THREE.CanvasTexture>());
+  const prevCardsRef = useRef<{ community: Array<string | null>; holes: Array<string | null> }>({
+    community: [null, null, null, null, null],
+    holes: [null, null],
+  });
+  const prevPotRef = useRef<number | null>(null);
 
   // Initialize scene once.
   useEffect(() => {
@@ -258,6 +379,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       const mesh = new THREE.Mesh(cardGeo, mat);
       mesh.rotation.x = -Math.PI / 2;
       mesh.position.set((i - 2) * 0.34, 0.105, -0.02);
+      mesh.renderOrder = 2;
       table.add(mesh);
       cardMeshes.push(mesh);
     }
@@ -268,6 +390,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       mesh.rotation.x = -Math.PI / 2;
       mesh.rotation.z = i === 0 ? 0.10 : -0.10;
       mesh.position.set(i === 0 ? -0.19 : 0.19, 0.11, 0.66);
+      mesh.renderOrder = 3;
       mesh.visible = false;
       table.add(mesh);
       holeMeshes.push(mesh);
@@ -281,12 +404,27 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
 
     const chipGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.036, 22);
     const baseGeo = new THREE.CylinderGeometry(0.135, 0.145, 0.03, 26);
-    const chipMats = [
-      new THREE.MeshStandardMaterial({ color: 0xd4a853, roughness: 0.35, metalness: 0.55 }),
-      new THREE.MeshStandardMaterial({ color: 0x2f9e6e, roughness: 0.45, metalness: 0.25 }),
-      new THREE.MeshStandardMaterial({ color: 0xb84a40, roughness: 0.45, metalness: 0.25 }),
-      new THREE.MeshStandardMaterial({ color: 0x4477cc, roughness: 0.45, metalness: 0.25 }),
-    ];
+    const chipMats = new Map<number, THREE.Material[]>();
+    for (const denom of CHIP_DENOMS) {
+      const side = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(denom.color),
+        roughness: 0.4,
+        metalness: 0.35,
+      });
+      const faceTex = chipFaceTexture(denom.value);
+      textureCache.current.set(`chip:${denom.value}`, faceTex);
+      const top = new THREE.MeshStandardMaterial({
+        map: faceTex,
+        roughness: 0.38,
+        metalness: 0.25,
+      });
+      const bottom = new THREE.MeshStandardMaterial({
+        color: new THREE.Color(denom.color),
+        roughness: 0.5,
+        metalness: 0.2,
+      });
+      chipMats.set(denom.value, [side, top, bottom]);
+    }
     const turnMat = new THREE.MeshStandardMaterial({
       color: 0xffd978,
       emissive: 0xd4a853,
@@ -316,6 +454,8 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       chipMats,
       turnMat,
       foldedMat,
+      dealAnims: [],
+      fallingChips: [],
     };
 
     const resize = () => {
@@ -331,10 +471,61 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
 
     let frameId = 0;
     const started = performance.now();
-    const render = () => {
-      const t = (performance.now() - started) / 1000;
+    const render = (nowMs: number) => {
+      const ctx = sceneRef.current;
+      if (!ctx) return;
+      const t = (nowMs - started) / 1000;
       camera.position.y = 4.2 + Math.sin(t * 0.55) * 0.06;
       camera.lookAt(0, 0, 0.05);
+
+      for (let i = ctx.dealAnims.length - 1; i >= 0; i -= 1) {
+        const anim = ctx.dealAnims[i];
+        if (nowMs < anim.start) {
+          anim.mesh.visible = false;
+          continue;
+        }
+        anim.mesh.visible = true;
+        const p = Math.max(0, Math.min(1, (nowMs - anim.start) / 360));
+        const ease = 1 - Math.pow(1 - p, 3);
+        anim.mesh.position.set(
+          anim.from.x + (anim.to.x - anim.from.x) * ease,
+          anim.from.y + (anim.to.y - anim.from.y) * ease,
+          anim.from.z + (anim.to.z - anim.from.z) * ease,
+        );
+        anim.mesh.rotation.z = anim.rotZFrom + (anim.rotZTo - anim.rotZFrom) * ease;
+        const scale = anim.scaleFrom + (anim.scaleTo - anim.scaleFrom) * ease;
+        anim.mesh.scale.setScalar(scale);
+        if (p >= 1) {
+          anim.mesh.position.copy(anim.to);
+          anim.mesh.rotation.z = anim.rotZTo;
+          anim.mesh.scale.setScalar(anim.scaleTo);
+          ctx.dealAnims.splice(i, 1);
+        }
+      }
+
+      for (let i = ctx.fallingChips.length - 1; i >= 0; i -= 1) {
+        const anim = ctx.fallingChips[i];
+        if (nowMs < anim.start) {
+          anim.mesh.visible = false;
+          continue;
+        }
+        anim.mesh.visible = true;
+        const p = Math.max(0, Math.min(1, (nowMs - anim.start) / 420));
+        let offset: number;
+        if (p < 0.72) {
+          const k = p / 0.72;
+          offset = (1 - k * k) * 0.34;
+        } else {
+          const k = (p - 0.72) / 0.28;
+          offset = Math.sin(k * Math.PI) * 0.022 * (1 - k);
+        }
+        anim.mesh.position.y = anim.baseY + offset;
+        if (p >= 1) {
+          anim.mesh.position.y = anim.baseY;
+          ctx.fallingChips.splice(i, 1);
+        }
+      }
+
       renderer.render(scene, camera);
       frameId = requestAnimationFrame(render);
     };
@@ -378,21 +569,69 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     const backTex = getTexture('back', () => cardTexture(null, true));
 
     ctx.feltMat.color.set(felt || '#0f3b2d');
-    const foldColor = new THREE.Color(feltDark || '#0a2a20');
 
+    const nowMs = performance.now();
+    const prevCards = prevCardsRef.current;
+    const nextDealAnims = ctx.dealAnims.filter(
+      (anim) => ctx.cardMeshes.includes(anim.mesh) || ctx.holeMeshes.includes(anim.mesh),
+    );
+    const deckFrom = new THREE.Vector3(-0.95, 0.44, 0.12);
+    const scheduleDeal = (
+      mesh: THREE.Mesh,
+      to: THREE.Vector3,
+      rotZTo: number,
+      delay: number,
+    ) => {
+      mesh.visible = false;
+      mesh.position.copy(deckFrom);
+      mesh.rotation.z = 0.65;
+      mesh.scale.setScalar(0.8);
+      const filtered = nextDealAnims.filter((a) => a.mesh !== mesh);
+      filtered.push({
+        mesh,
+        start: nowMs + delay,
+        from: deckFrom.clone(),
+        to,
+        rotZFrom: 0.65,
+        rotZTo,
+        scaleFrom: 0.8,
+        scaleTo: 1,
+      });
+      nextDealAnims.length = 0;
+      nextDealAnims.push(...filtered);
+    };
+
+    const nextCommunity: Array<string | null> = [null, null, null, null, null];
     for (let i = 0; i < 5; i += 1) {
       const card = state.communityCards[i] ?? null;
-      const mat = ctx.cardMeshes[i].material as THREE.MeshBasicMaterial;
+      nextCommunity[i] = card;
+      const mesh = ctx.cardMeshes[i];
+      const mat = mesh.material as THREE.MeshBasicMaterial;
+      const target = new THREE.Vector3((i - 2) * 0.34, 0.105, -0.02);
+      const animating = nextDealAnims.some((a) => a.mesh === mesh);
       mat.map = card ? getTexture(`c:${card}`, () => cardTexture(card)) : emptyTex;
       mat.opacity = 1;
       mat.needsUpdate = true;
-      ctx.cardMeshes[i].visible = state.phase !== 'waiting';
+      mesh.visible = state.phase !== 'waiting';
+      if (card && prevCards.community[i] !== card) {
+        scheduleDeal(mesh, target, 0, 90 + i * 80);
+      } else if (!animating) {
+        mesh.position.copy(target);
+        mesh.rotation.set(-Math.PI / 2, 0, 0);
+        mesh.scale.setScalar(1);
+        mesh.visible = state.phase !== 'waiting';
+      }
     }
     const holes = state.viewer?.holeCards ?? [];
+    const nextHoles: Array<string | null> = [null, null];
     for (let i = 0; i < 2; i += 1) {
       const mesh = ctx.holeMeshes[i];
-      const card = holes[i];
+      const card = holes[i] ?? null;
+      nextHoles[i] = card;
       const mat = mesh.material as THREE.MeshBasicMaterial;
+      const rotZTo = i === 0 ? 0.1 : -0.1;
+      const target = new THREE.Vector3(i === 0 ? -0.19 : 0.19, 0.11, 0.66);
+      const animating = nextDealAnims.some((a) => a.mesh === mesh);
       if (card) {
         mat.map = getTexture(`c:${card}`, () => cardTexture(card));
         mat.needsUpdate = true;
@@ -400,38 +639,98 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       } else {
         mesh.visible = false;
       }
+      if (card && prevCards.holes[i] !== card) {
+        scheduleDeal(mesh, target, rotZTo, i * 110);
+      } else if (card && !animating) {
+        mesh.position.copy(target);
+        mesh.rotation.set(-Math.PI / 2, 0, rotZTo);
+        mesh.scale.setScalar(1);
+        mesh.visible = true;
+      }
     }
+    prevCardsRef.current = { community: nextCommunity, holes: nextHoles };
+    ctx.dealAnims = nextDealAnims;
 
-    // Rebuild seat chip stacks and center pot stack.
+    // Rebuild seat chip stacks and center pot stack using denomination breakdowns.
     while (ctx.seatGroup.children.length > 0) ctx.seatGroup.remove(ctx.seatGroup.children[0]);
     while (ctx.potGroup.children.length > 0) ctx.potGroup.remove(ctx.potGroup.children[0]);
+    ctx.fallingChips = [];
+
+    const addChipColumns = (
+      group: THREE.Group,
+      cx: number,
+      cz: number,
+      amount: number,
+      options: {
+        scale: number;
+        baseY: number;
+        maxCols: number;
+        animateDrop: boolean;
+        baseDelay?: number;
+      },
+    ) => {
+      const groups = breakdownChips(amount, options.maxCols);
+      const maxVisible = 4;
+      groups.forEach((denom, col) => {
+        const mats = ctx.chipMats.get(denom.value) ?? ctx.chipMats.get(1);
+        if (!mats) return;
+        const colX = cx + (col - (groups.length - 1) / 2) * 0.135 * options.scale;
+        const visible = Math.min(denom.count, maxVisible);
+        for (let i = 0; i < visible; i += 1) {
+          const chip = new THREE.Mesh(ctx.chipGeo, mats);
+          chip.scale.setScalar(options.scale);
+          chip.rotation.y = col * 0.35;
+          const baseY = options.baseY + i * 0.038 * options.scale;
+          chip.position.set(colX, baseY, cz);
+          group.add(chip);
+          if (options.animateDrop) {
+            chip.position.y = baseY + 0.34;
+            chip.visible = false;
+            ctx.fallingChips.push({
+              mesh: chip,
+              baseY,
+              start: nowMs + (options.baseDelay ?? 0) + col * 70 + i * 38,
+            });
+          }
+        }
+      });
+    };
+
     const maxPlayers = Math.max(2, state.maxPlayers);
     for (const p of state.players) {
       const theta = Math.PI / 2 + (2 * Math.PI * p.seatIndex) / maxPlayers;
       const x = 1.3 * Math.cos(theta);
       const z = 0.84 * Math.sin(theta);
-      const isTurn = state.currentTurnPlayerId === p.id && state.phase !== 'waiting' && state.phase !== 'showdown';
-      const base = new THREE.Mesh(ctx.baseGeo, p.folded ? ctx.foldedMat : isTurn ? ctx.turnMat : ctx.chipMats[0]);
+      const isTurn =
+        state.currentTurnPlayerId === p.id && state.phase !== 'waiting' && state.phase !== 'showdown';
+      const base = new THREE.Mesh(
+        ctx.baseGeo,
+        p.folded ? ctx.foldedMat : isTurn ? ctx.turnMat : ctx.chipMats.get(1)![0],
+      );
       base.position.set(x, 0.085, z);
       base.scale.set(1, 1, 1.1);
       ctx.seatGroup.add(base);
       if (!p.folded && p.stack > 0) {
-        const chips = Math.max(1, Math.min(5, Math.ceil((p.stack / Math.max(1, state.startingChips)) * 5)));
-        for (let c = 0; c < chips; c += 1) {
-          const chip = new THREE.Mesh(ctx.chipGeo, ctx.chipMats[(p.seatIndex + c) % ctx.chipMats.length]);
-          chip.position.set(x + (c % 2 === 0 ? 0.015 : -0.015), 0.12 + c * 0.04, z + (c % 3 === 0 ? 0.01 : -0.01));
-          ctx.seatGroup.add(chip);
-        }
+        addChipColumns(ctx.seatGroup, x, z, p.stack, {
+          scale: 0.85,
+          baseY: 0.112,
+          maxCols: 3,
+          animateDrop: false,
+        });
       }
     }
+
+    const prevPot = prevPotRef.current;
+    const potDropped = prevPot !== null && state.pot > prevPot;
+    prevPotRef.current = state.pot;
     if (state.pot > 0) {
-      const chips = Math.max(1, Math.min(4, Math.ceil(state.pot / Math.max(1, state.startingChips * 2) * 4)));
-      for (let c = 0; c < chips; c += 1) {
-        const chip = new THREE.Mesh(ctx.chipGeo, ctx.chipMats[(c + 1) % ctx.chipMats.length]);
-        chip.scale.set(1.25, 1, 1.25);
-        chip.position.set(0.74 + (c % 2) * 0.02, 0.105 + c * 0.042, 0.2 + (c % 2) * 0.015);
-        ctx.potGroup.add(chip);
-      }
+      addChipColumns(ctx.potGroup, 0.62, 0.22, state.pot, {
+        scale: 1.08,
+        baseY: 0.106,
+        maxCols: 3,
+        animateDrop: potDropped,
+        baseDelay: 120,
+      });
     }
   }, [state, felt, feltDark]);
 

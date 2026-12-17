@@ -8,8 +8,17 @@ import { findItem, itemColor, useCatalogStore } from '../store/catalog';
 import { useTableStore } from '../store/table';
 import { pushToast } from '../store/toast';
 import { Modal } from '../components/Modal';
+import { ChipStack, FlyingChips, chipAccentColor } from '../components/ChipStack';
 import { PlayingCard } from '../components/PlayingCard';
 import { Seat } from '../components/Seat';
+import {
+  isSoundMuted,
+  playChipDropSound,
+  playCollectSound,
+  playDealSound,
+  setSoundMuted as persistSoundMuted,
+  unlockSound,
+} from '../lib/sound';
 import {
   detectTable3DCapability,
   getSavedTableSkin,
@@ -37,12 +46,21 @@ function betPoint(pos: { x: number; y: number }): { x: number; y: number } {
   return { x: pos.x + (50 - pos.x) * 0.42, y: pos.y + (50 - pos.y) * 0.42 };
 }
 
-function chipColor(amount: number): string {
-  if (amount >= 500) return '#9b7bff';
-  if (amount >= 100) return '#2f9e6e';
-  if (amount >= 25) return '#d6544a';
-  if (amount >= 5) return '#3f7fe0';
-  return '#c9c9c9';
+interface ChipFx {
+  id: number;
+  from: { x: number; y: number };
+  to: { x: number; y: number };
+  amount: number;
+  delay: number;
+  duration: number;
+}
+
+interface TableSnapshot {
+  roomId: string;
+  handNumber: number;
+  phase: string;
+  communityCount: number;
+  bets: Record<string, number>;
 }
 
 export function TablePage() {
@@ -105,6 +123,36 @@ export function TablePage() {
   const [confirmClose, setConfirmClose] = useState(false);
   const [raiseTo, setRaiseTo] = useState(0);
   const [raiseActive, setRaiseActive] = useState(false);
+  const [soundMuted, setSoundMuted] = useState(() => isSoundMuted());
+  const [chipFx, setChipFx] = useState<ChipFx[]>([]);
+  const fxSeqRef = useRef(0);
+  const fxTimersRef = useRef<number[]>([]);
+  const prevTableRef = useRef<TableSnapshot | null>(null);
+
+  const toggleSound = () => {
+    const next = !soundMuted;
+    persistSoundMuted(next);
+    setSoundMuted(next);
+    if (!next) unlockSound();
+  };
+
+  useEffect(() => {
+    const unlock = () => unlockSound();
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('keydown', unlock);
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
+
+  useEffect(
+    () => () => {
+      fxTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+      fxTimersRef.current = [];
+    },
+    [],
+  );
 
   const now = useNow(250);
   const skewRef = useRef(0);
@@ -136,6 +184,109 @@ export function TablePage() {
       skewRef.current = activeTable.serverNow - Date.now();
     }
   }, [activeTable?.serverNow]);
+
+  useEffect(() => {
+    if (!activeTable) {
+      prevTableRef.current = null;
+      setChipFx([]);
+      return;
+    }
+    const snap: TableSnapshot = {
+      roomId: activeTable.roomId,
+      handNumber: activeTable.handNumber,
+      phase: activeTable.phase,
+      communityCount: activeTable.communityCards.length,
+      bets: Object.fromEntries(activeTable.players.map((p) => [p.id, p.currentBet])),
+    };
+    const prev = prevTableRef.current;
+    prevTableRef.current = snap;
+    if (!prev || prev.roomId !== snap.roomId) {
+      setChipFx([]);
+      return;
+    }
+
+    const pushFx = (items: Array<Omit<ChipFx, 'id'>>) => {
+      if (items.length === 0) return;
+      const stamped = items.map((item) => ({ ...item, id: ++fxSeqRef.current }));
+      setChipFx((current) => [...current.slice(-24), ...stamped]);
+      const ids = new Set(stamped.map((item) => item.id));
+      const timer = window.setTimeout(
+        () => {
+          setChipFx((current) => current.filter((item) => !ids.has(item.id)));
+          fxTimersRef.current = fxTimersRef.current.filter((t) => t !== timer);
+        },
+        1800 + Math.max(...stamped.map((item) => item.delay)),
+      );
+      fxTimersRef.current.push(timer);
+    };
+
+    const activeNow = snap.phase !== 'waiting' && snap.phase !== 'showdown';
+    const activePrev = prev.phase !== 'waiting' && prev.phase !== 'showdown';
+    const maxPlayers = activeTable.maxPlayers;
+    const center = { x: 50, y: 50 };
+
+    if (snap.handNumber !== prev.handNumber) {
+      setChipFx([]);
+      if (snap.phase === 'preflop' && snap.handNumber > 0) {
+        playDealSound(2, 0);
+      }
+      return;
+    }
+
+    const streetAdvanced = snap.communityCount > prev.communityCount;
+    if (streetAdvanced) {
+      const dealt = snap.communityCount - prev.communityCount;
+      playDealSound(dealt >= 3 ? 3 : dealt, 0);
+      const prevBets = Object.entries(prev.bets).filter(([, amount]) => amount > 0);
+      if (prevBets.length > 0) {
+        pushFx(
+          prevBets.map(([playerId, amount], idx) => {
+            const player = activeTable.players.find((p) => p.id === playerId);
+            const from = player ? betPoint(seatPoint(player.seatIndex, maxPlayers)) : center;
+            return { from, to: center, amount, delay: 280 + idx * 50, duration: 560 };
+          }),
+        );
+        playCollectSound(260, 0.55);
+      }
+    }
+
+    if (snap.phase === 'showdown' && prev.phase !== 'showdown') {
+      const winnerAmounts = new Map<string, number>();
+      for (const pot of activeTable.result?.pots ?? []) {
+        const winners = pot.winners ?? [];
+        if (winners.length === 0) continue;
+        const share = pot.amount / winners.length;
+        for (const winnerId of winners) {
+          winnerAmounts.set(winnerId, (winnerAmounts.get(winnerId) ?? 0) + share);
+        }
+      }
+      const baseDelay = streetAdvanced ? 700 : 180;
+      pushFx(
+        Array.from(winnerAmounts.entries()).map(([winnerId, amount]) => {
+          const winner = activeTable.players.find((p) => p.id === winnerId);
+          const to = winner ? seatPoint(winner.seatIndex, maxPlayers) : center;
+          return { from: center, to, amount: Math.max(1, Math.round(amount)), delay: baseDelay, duration: 760 };
+        }),
+      );
+      playCollectSound(streetAdvanced ? 680 : baseDelay - 40, 1);
+      return;
+    }
+
+    if (activeNow && activePrev) {
+      const arrivals: Array<Omit<ChipFx, 'id'>> = [];
+      for (const player of activeTable.players) {
+        const oldBet = prev.bets[player.id] ?? 0;
+        if (player.currentBet > oldBet) {
+          const from = seatPoint(player.seatIndex, maxPlayers);
+          arrivals.push({ from, to: betPoint(from), amount: player.currentBet, delay: 0, duration: 540 });
+        }
+      }
+      if (arrivals.length > 0) {
+        pushFx(arrivals);
+        playChipDropSound(Math.min(4, arrivals.length + 1), 0, 0.95);
+      }
+    }
+  }, [activeTable]);
 
   const canSpectateRoom = !!roomInfo && roomInfo.kind === 'cash' && !roomInfo.isPrivate;
 
@@ -472,6 +623,16 @@ export function TablePage() {
             >
               {skinCapability.supported ? (use3D ? '3D 牌桌 · 切至 2D' : '2D 牌桌 · 切至 3D') : '2D 兼容模式'}
             </button>
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              onClick={toggleSound}
+              title="切换发牌、筹码与收池音效"
+              aria-pressed={!soundMuted}
+              data-testid="sound-toggle"
+            >
+              音效{soundMuted ? '关' : '开'}
+            </button>
             {!isTournament && !spectating && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={copyInvite}>
                 复制邀请链接
@@ -616,13 +777,6 @@ export function TablePage() {
                           第 {activeTable.handNumber} 手
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5 rounded-full border border-[rgba(212,168,83,0.38)] bg-black/30 px-3 py-1 text-xs text-[#f0d9a6]">
-                        <span className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[var(--gold)] bg-[#0b1a14]" />
-                        底池
-                        <span className="font-semibold tabular-nums text-[var(--text-0)]">
-                          {formatChips(activeTable.pot)}
-                        </span>
-                      </div>
                       <div className="mt-1 flex items-center gap-1 sm:gap-1.5">
                         {[0, 1, 2, 3, 4].map((i) =>
                           activeTable.communityCards[i] ? (
@@ -636,6 +790,26 @@ export function TablePage() {
                             <PlayingCard key={`slot-${i}`} card={null} size="md" />
                           ),
                         )}
+                      </div>
+                      <div className="flex flex-col items-center gap-1">
+                        {activeTable.pot > 0 && (
+                          <div
+                            key={`pot-chips-${activeTable.handNumber}-${activeTable.pot}`}
+                            className="pot-chip-stack"
+                          >
+                            <ChipStack amount={activeTable.pot} size="sm" maxColumns={4} />
+                          </div>
+                        )}
+                        <div className="flex items-center gap-1.5 rounded-full border border-[rgba(212,168,83,0.38)] bg-black/30 px-3 py-1 text-xs text-[#f0d9a6]">
+                          <span
+                            className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[var(--gold)] bg-[#0b1a14]"
+                            style={{ borderColor: chipAccentColor(activeTable.pot) }}
+                          />
+                          底池
+                          <span className="font-semibold tabular-nums text-[var(--text-0)]">
+                            {formatChips(activeTable.pot)}
+                          </span>
+                        </div>
                       </div>
                       {activeTable.currentBet > 0 && activeTable.phase !== 'showdown' && (
                         <div className="text-[11px] text-[rgba(207,227,215,0.85)]">
@@ -694,18 +868,43 @@ export function TablePage() {
                   const pos = betPoint(seatPoint(p.seatIndex, activeTable.maxPlayers));
                   return (
                     <div
-                      key={`bet-${p.id}`}
-                      className="absolute z-20 flex -translate-x-1/2 -translate-y-1/2 items-center gap-1 rounded-full border border-[rgba(212,168,83,0.5)] bg-[rgba(8,20,15,0.92)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[#f0d9a6] shadow-[0_4px_12px_rgba(0,0,0,0.45)]"
+                      key={`bet-${p.id}-${activeTable.handNumber}-${activeTable.phase}-${p.currentBet}`}
+                      className="bet-spot bet-spot-anim absolute z-20 -translate-x-1/2 -translate-y-1/2"
                       style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
+                      data-testid="player-bet"
                     >
-                      <span
-                        className="inline-block h-3.5 w-3.5 rounded-full border-[3px] bg-[#0b1a14]"
-                        style={{ borderColor: chipColor(p.currentBet) }}
-                      />
-                      {formatChips(p.currentBet)}
+                      <ChipStack amount={p.currentBet} size="xs" maxColumns={3} />
+                      <div className="bet-spot-pill">
+                        <span
+                          className="bet-spot-chip"
+                          style={{ '--bet-color': chipAccentColor(p.currentBet) } as CSSProperties}
+                        />
+                        {formatChips(p.currentBet)}
+                      </div>
                     </div>
                   );
                 })}
+
+            <div className="chips-fx-layer" aria-hidden="true">
+              {chipFx.map((fx) => (
+                <div
+                  key={fx.id}
+                  className="chip-fly"
+                  style={
+                    {
+                      '--fx-from-x': `${fx.from.x}%`,
+                      '--fx-from-y': `${fx.from.y}%`,
+                      '--fx-to-x': `${fx.to.x}%`,
+                      '--fx-to-y': `${fx.to.y}%`,
+                      '--fx-delay': `${fx.delay}ms`,
+                      '--fx-dur': `${fx.duration}ms`,
+                    } as CSSProperties
+                  }
+                >
+                  <FlyingChips amount={fx.amount} />
+                </div>
+              ))}
+            </div>
 
             {resultVisible && activeTable.result && (
               <div className="absolute inset-0 z-30 flex items-center justify-center p-2 sm:p-4">
@@ -846,7 +1045,7 @@ export function TablePage() {
                 <div className={`flex items-center gap-1.5 ${me?.folded ? 'opacity-50' : ''}`}>
                   {[0, 1].map((i) => (
                     <PlayingCard
-                      key={i}
+                      key={`${activeTable.handNumber}-${i}-${viewerCards[i] ?? 'empty'}`}
                       card={viewerCards[i] ?? null}
                       size="lg"
                       animate={!!viewerCards[i]}
