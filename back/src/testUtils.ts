@@ -110,6 +110,10 @@ export class TestClient {
     return this.emitWithAck('table:join', { roomId, ...opts });
   }
 
+  spectate(roomId: string): Promise<AckResult> {
+    return this.emitWithAck('table:spectate', { roomId });
+  }
+
   start(roomId: string): Promise<AckResult> {
     return this.emitWithAck('table:start', { roomId });
   }
@@ -190,6 +194,7 @@ export interface RegisteredUser {
 export async function guestLogin(baseUrl: string, displayName: string): Promise<RegisteredUser> {
   const res = await api<{ token: string; user: RegisteredUser['user'] }>(baseUrl, 'POST', '/api/auth/guest', undefined, {
     displayName,
+    acceptedTerms: true,
   });
   if (res.status !== 200) throw new Error(`guest login failed: ${JSON.stringify(res)}`);
   return res.body;

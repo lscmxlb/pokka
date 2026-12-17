@@ -2,6 +2,7 @@ import Redis from 'ioredis';
 
 export interface KvStore {
   setNx(key: string, value: string, ttlSec: number): Promise<boolean>;
+  del(key: string): Promise<void>;
 }
 
 class MemoryKv implements KvStore {
@@ -13,6 +14,10 @@ class MemoryKv implements KvStore {
     if (existing && existing.expiresAt > now) return false;
     this.store.set(key, { value, expiresAt: now + ttlSec * 1000 });
     return true;
+  }
+
+  async del(key: string): Promise<void> {
+    this.store.delete(key);
   }
 }
 
@@ -54,6 +59,16 @@ class RedisKv implements KvStore {
       return res === 'OK';
     } catch {
       return this.memory.setNx(key, value, ttlSec);
+    }
+  }
+
+  async del(key: string): Promise<void> {
+    this.memory.del(key);
+    if (!this.ready) return;
+    try {
+      await this.client.del(key);
+    } catch {
+      // ignore cache delete failures
     }
   }
 

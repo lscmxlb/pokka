@@ -69,6 +69,8 @@ export interface RoomRuntime {
   createdAt: number;
   engine: TableState;
   seats: Map<string, SeatMeta>;
+  /** socket.id -> userId for users watching without a seat. */
+  spectators: Map<string, string>;
   turnTimer: NodeJS.Timeout | null;
   nextHandTimer: NodeJS.Timeout | null;
   autoNextAt: number | null;
@@ -172,6 +174,7 @@ export class RoomManager {
       nextBlindUpAt: data.nextBlindUpAt ?? null,
       engine: createTableState(config),
       seats: new Map(),
+      spectators: new Map(),
       turnTimer: null,
       nextHandTimer: null,
       autoNextAt: null,
@@ -202,6 +205,7 @@ export class RoomManager {
       status: room.closing ? 'closed' : 'open',
       phase: room.engine.phase,
       playerCount: room.engine.players.length,
+      spectatorCount: room.spectators.size,
       hostId: room.hostId,
       hostName: room.hostName,
       kind: room.kind,
@@ -345,6 +349,14 @@ export class RoomManager {
         s.leave(`room:${room.id}`);
       }
     }
+    for (const socketId of [...room.spectators.keys()]) {
+      const socket = this.io.sockets.sockets.get(socketId);
+      if (socket) {
+        socket.emit('table:kicked', { reason });
+        await socket.leave(`room:${room.id}`);
+      }
+    }
+    room.spectators.clear();
     this.rooms.delete(room.id);
     try {
       await this.pool.query("UPDATE rooms SET status = 'closed' WHERE id = $1", [room.id]);
@@ -367,6 +379,7 @@ export class RoomManager {
     const bySeat = new Map(engine.players.map((p) => [p.seatIndex, p]));
     const dealerPlayerId = engine.dealerSeat !== null ? bySeat.get(engine.dealerSeat)?.id ?? null : null;
     const viewerPlayer = engine.players.find((p) => p.id === viewerId) ?? null;
+    const spectating = !viewerPlayer;
     const result = engine.result;
     const isRealShowdown = result ? result.showdown.filter((e) => !e.folded).length >= 2 : false;
 
@@ -377,9 +390,9 @@ export class RoomManager {
 
     const players: ClientPlayer[] = engine.players.map((p) => {
       let holeCards: string[] | null = null;
-      if (p.id === viewerId) {
+      if (viewerPlayer && p.id === viewerId) {
         holeCards = [...p.holeCards];
-      } else if (engine.phase === 'showdown' && result && !p.folded && isRealShowdown) {
+      } else if (viewerPlayer && engine.phase === 'showdown' && result && !p.folded && isRealShowdown) {
         holeCards = [...p.holeCards];
       }
       return {
@@ -433,7 +446,11 @@ export class RoomManager {
           playerId: e.playerId,
           name: e.name,
           holeCards:
-            e.playerId === viewerId ? [...e.holeCards] : isRealShowdown && !e.folded ? [...e.holeCards] : [],
+            viewerPlayer && e.playerId === viewerId
+              ? [...e.holeCards]
+              : viewerPlayer && isRealShowdown && !e.folded
+                ? [...e.holeCards]
+                : [],
           handLabel: e.handLabel,
           won: e.won,
           folded: e.folded,
@@ -471,6 +488,8 @@ export class RoomManager {
       tournamentLevel: room.tournamentLevel,
       nextBlindUpAt: room.nextBlindUpAt,
       players,
+      spectating,
+      spectatorCount: room.spectators.size,
       viewer,
       yourTurn,
       availableActions,
@@ -498,6 +517,29 @@ export class RoomManager {
       if (room.seats.has(userId)) return room;
     }
     return null;
+  }
+
+  private async removeSpectatorSocket(socket: AppSocket): Promise<void> {
+    for (const room of this.rooms.values()) {
+      if (!room.spectators.delete(socket.id)) continue;
+      await socket.leave(`room:${room.id}`);
+      if (!room.closing) this.broadcastState(room);
+    }
+  }
+
+  private async removeUserSpectators(userId: string): Promise<void> {
+    for (const room of this.rooms.values()) {
+      const socketIds = [...room.spectators.entries()]
+        .filter(([, uid]) => uid === userId)
+        .map(([sid]) => sid);
+      if (socketIds.length === 0) continue;
+      for (const sid of socketIds) {
+        room.spectators.delete(sid);
+        const socket = this.io.sockets.sockets.get(sid);
+        if (socket) await socket.leave(`room:${room.id}`);
+      }
+      if (!room.closing) this.broadcastState(room);
+    }
   }
 
   // ---------- Timers ----------
@@ -948,6 +990,12 @@ export class RoomManager {
         this.fail(socket, ack, '入座失败，请稍后重试');
       });
     });
+    socket.on('table:spectate', (payload, ack) => {
+      void this.handleSpectate(socket, payload ?? ({} as never), ack).catch((err) => {
+        console.error('[table:spectate] error', err);
+        this.fail(socket, ack, '观战失败，请稍后重试');
+      });
+    });
     socket.on('table:leave', (_payload, ack) => {
       void this.handleLeave(socket, ack).catch((err) => {
         console.error('[table:leave] error', err);
@@ -1023,6 +1071,9 @@ export class RoomManager {
   onSocketDisconnect(socket: AppSocket): void {
     const userId = socket.data.user?.id;
     if (!userId) return;
+    void this.removeSpectatorSocket(socket).catch((err) => {
+      console.error('[table:spectate] cleanup on disconnect failed', err);
+    });
     if (this.hub.socketsOf(userId).length > 0) return;
     const room = this.findRoomByUser(userId);
     if (!room) return;
@@ -1122,6 +1173,7 @@ export class RoomManager {
       return this.fail(socket, ack, err instanceof Error ? err.message : '入座失败');
     }
 
+    await this.removeUserSpectators(user.id);
     room.seats.set(user.id, { userId: user.id, avatar, buyInTotal: buyIn, frame, title });
     socket.join(`room:${room.id}`);
     this.io.to(`room:${room.id}`).emit('table:toast', {
@@ -1134,12 +1186,41 @@ export class RoomManager {
     this.ok(ack);
   }
 
+  private async handleSpectate(
+    socket: AppSocket,
+    payload: { roomId?: string },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ): Promise<void> {
+    const user = socket.data.user;
+    if (!user) return this.fail(socket, ack, '请先登录');
+    const roomId = typeof payload.roomId === 'string' ? payload.roomId.trim().toUpperCase() : '';
+    if (!roomId) return this.fail(socket, ack, '缺少房间号');
+    const room = this.rooms.get(roomId);
+    if (!room || room.closing) return this.fail(socket, ack, '房间不存在或已关闭');
+    if (room.kind !== 'cash' || room.isPrivate) {
+      return this.fail(socket, ack, '仅公开现金牌桌支持观战');
+    }
+    if (this.findRoomByUser(user.id)) {
+      return this.fail(socket, ack, '请先离开当前牌桌后再观战');
+    }
+    const channel = `room:${room.id}`;
+    const already = room.spectators.get(socket.id) === user.id && socket.rooms.has(channel);
+    if (!already) {
+      await this.removeSpectatorSocket(socket);
+      room.spectators.set(socket.id, user.id);
+      await socket.join(channel);
+    }
+    this.broadcastState(room);
+    this.ok(ack);
+  }
+
   private async handleLeave(
     socket: AppSocket,
     ack?: (res: { ok: boolean; error?: string }) => void,
   ): Promise<void> {
     const user = socket.data.user;
     if (!user) return this.fail(socket, ack, '请先登录');
+    await this.removeSpectatorSocket(socket);
     const room = this.findRoomByUser(user.id);
     if (!room) {
       this.leaveAllRoomChannels(socket);

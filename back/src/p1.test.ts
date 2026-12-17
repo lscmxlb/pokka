@@ -89,10 +89,12 @@ afterAll(async () => {
 async function getAdminToken(): Promise<string> {
   await redis.del('otp:rl:admin@poker.local');
   const otp = await api<{ devCode: string }>(baseUrl, 'POST', '/api/auth/request-otp', undefined, {
+    acceptedTerms: true,
     identifier: 'admin@poker.local',
   });
   if (otp.status !== 200) throw new Error(`admin otp failed: ${JSON.stringify(otp)}`);
   const verified = await api<{ token: string }>(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+    acceptedTerms: true,
     identifier: 'admin@poker.local',
     code: otp.body.devCode,
     displayName: '管理员',
@@ -107,11 +109,13 @@ async function otpLogin(
 ): Promise<{ status: number; body: { token?: string; user?: { id: string }; error?: string } }> {
   await redis.del(`otp:rl:${identifier}`);
   const otp = await api<{ devCode: string }>(baseUrl, 'POST', '/api/auth/request-otp', undefined, {
+    acceptedTerms: true,
     identifier,
   });
   if (otp.status !== 200) throw new Error(`otp failed: ${JSON.stringify(otp)}`);
   const headers: Record<string, string> = deviceId ? { 'X-Device-Id': deviceId } : {};
   return api(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+    acceptedTerms: true,
     identifier,
     code: otp.body.devCode,
     displayName: '设备用户',

@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Navigate, useNavigate } from 'react-router-dom';
+import { Link, Navigate, useNavigate } from 'react-router-dom';
 import type { AuthResponse } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import { useAuthStore } from '../store/auth';
@@ -21,6 +21,7 @@ export function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [sending, setSending] = useState(false);
+  const [agreed, setAgreed] = useState(false);
 
   if (token) return <Navigate to="/" replace />;
 
@@ -33,6 +34,10 @@ export function LoginPage() {
   const handleGuest = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!agreed) {
+      setError('请先阅读并同意用户协议与隐私政策');
+      return;
+    }
     const name = guestName.trim();
     if (name.length < 1 || name.length > 20) {
       setError('昵称长度需为 1-20 个字符');
@@ -42,7 +47,7 @@ export function LoginPage() {
     try {
       const res = await api<AuthResponse>('/auth/guest', {
         method: 'POST',
-        body: { displayName: name },
+        body: { displayName: name, acceptedTerms: agreed },
       });
       finish(res);
     } catch (err) {
@@ -54,6 +59,10 @@ export function LoginPage() {
 
   const handleRequestOtp = async () => {
     setError(null);
+    if (!agreed) {
+      setError('请先阅读并同意用户协议与隐私政策');
+      return;
+    }
     const id = identifier.trim();
     if (!id) {
       setError('请输入手机号或邮箱');
@@ -67,7 +76,7 @@ export function LoginPage() {
     try {
       const res = await api<{ ok: boolean; devCode?: string }>('/auth/request-otp', {
         method: 'POST',
-        body: { identifier: id },
+        body: { identifier: id, acceptedTerms: agreed },
       });
       setOtpSent(true);
       if (res.devCode) {
@@ -88,6 +97,10 @@ export function LoginPage() {
   const handleVerify = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
+    if (!agreed) {
+      setError('请先阅读并同意用户协议与隐私政策');
+      return;
+    }
     const id = identifier.trim();
     const c = code.trim();
     if (!otpSent) {
@@ -106,6 +119,7 @@ export function LoginPage() {
           identifier: id,
           code: c,
           displayName: displayName.trim() || undefined,
+          acceptedTerms: agreed,
         },
       });
       finish(res);
@@ -158,9 +172,16 @@ export function LoginPage() {
             </div>
           </div>
         </div>
-        <p className="relative text-xs leading-6 text-[var(--text-2)]">
-          本平台仅提供虚拟筹码娱乐体验，不支持任何形式的真钱充值、提现或兑换。
-        </p>
+        <div className="relative text-xs leading-6 text-[var(--text-2)]">
+          <p>本平台仅提供虚拟筹码娱乐体验，不支持任何形式的真钱充值、提现或兑换。</p>
+          <p className="mt-1">
+            <Link to="/legal/terms" className="hover:text-[var(--gold)]">用户协议</Link>
+            <span className="mx-1.5">·</span>
+            <Link to="/legal/privacy" className="hover:text-[var(--gold)]">隐私政策</Link>
+            <span className="mx-1.5">·</span>
+            <Link to="/legal/anti-addiction" className="hover:text-[var(--gold)]">防沉迷与理性娱乐</Link>
+          </p>
+        </div>
       </section>
 
       <section className="flex items-center justify-center p-5 sm:p-10">
@@ -205,8 +226,32 @@ export function LoginPage() {
             </button>
           </div>
 
+          <label className="mt-4 flex cursor-pointer items-start gap-2 rounded-xl border border-[var(--line)] bg-black/20 px-3 py-2.5 text-xs leading-5 text-[var(--text-1)]">
+            <input
+              type="checkbox"
+              className="mt-0.5 h-4 w-4 shrink-0 accent-[#d4a853]"
+              checked={agreed}
+              onChange={(e) => {
+                setAgreed(e.target.checked);
+                if (e.target.checked) setError(null);
+              }}
+              data-testid="agree-terms"
+            />
+            <span>
+              我已阅读并同意
+              <Link to="/legal/terms" target="_blank" className="mx-0.5 text-[var(--gold)] underline underline-offset-2">
+                《用户协议》
+              </Link>
+              与
+              <Link to="/legal/privacy" target="_blank" className="mx-0.5 text-[var(--gold)] underline underline-offset-2">
+                《隐私政策》
+              </Link>
+              ，理解本平台仅提供虚拟筹码娱乐，禁止未成年人使用。
+            </span>
+          </label>
+
           {tab === 'guest' ? (
-            <form onSubmit={handleGuest} className="mt-6 space-y-4">
+            <form onSubmit={handleGuest} className="mt-4 space-y-4">
               <div>
                 <label className="label" htmlFor="guest-name">
                   牌桌昵称
@@ -230,7 +275,7 @@ export function LoginPage() {
               </button>
             </form>
           ) : (
-            <form onSubmit={handleVerify} className="mt-6 space-y-4">
+            <form onSubmit={handleVerify} className="mt-4 space-y-4">
               <div>
                 <label className="label" htmlFor="otp-identifier">
                   手机号或邮箱

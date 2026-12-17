@@ -16,6 +16,8 @@ import { ItemsPage } from './pages/ItemsPage';
 import { ClubsPage } from './pages/ClubsPage';
 import { TournamentsPage } from './pages/TournamentsPage';
 import { AdminPage } from './pages/AdminPage';
+import { LegalPage } from './pages/LegalPage';
+import { SharedHandPage } from './pages/SharedHandPage';
 
 function RequireAuth({ children }: { children: ReactNode }) {
   const token = useAuthStore((s) => s.token);
@@ -57,6 +59,8 @@ export default function App() {
     <>
       <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/legal/:doc" element={<LegalPage />} />
+        <Route path="/shared/hand/:token" element={<SharedHandPage />} />
         <Route
           element={
             <RequireAuth>

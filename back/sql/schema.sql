@@ -289,3 +289,13 @@ CREATE TABLE IF NOT EXISTS tournament_entries (
   PRIMARY KEY (tournament_id, user_id)
 );
 CREATE INDEX IF NOT EXISTS idx_tournament_entries_user ON tournament_entries (user_id, registered_at DESC);
+
+
+-- ============ P3 (v1.5): Spectators, hand sharing, legal consent ============
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_accepted_at TIMESTAMPTZ;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS terms_version TEXT;
+ALTER TABLE hands ADD COLUMN IF NOT EXISTS share_token TEXT;
+ALTER TABLE hands ADD COLUMN IF NOT EXISTS shared_by TEXT;
+ALTER TABLE hands ADD COLUMN IF NOT EXISTS shared_at TIMESTAMPTZ;
+CREATE UNIQUE INDEX IF NOT EXISTS uq_hands_share_token ON hands (share_token) WHERE share_token IS NOT NULL;

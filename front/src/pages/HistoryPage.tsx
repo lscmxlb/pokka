@@ -14,6 +14,7 @@ export function HistoryPage() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [detail, setDetail] = useState<HandDetail | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
+  const [shareBusy, setShareBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -44,6 +45,56 @@ export function HistoryPage() {
       setSelectedId(null);
     } finally {
       setDetailLoading(false);
+    }
+  };
+
+  const shareUrl = detail?.shareToken ? `${window.location.origin}/shared/hand/${detail.shareToken}` : '';
+
+  const copyShareLink = async () => {
+    if (!shareUrl) return;
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      pushToast('分享链接已复制', 'success');
+    } catch {
+      pushToast(`分享链接：${shareUrl}`, 'info', 8000);
+    }
+  };
+
+  const createShare = async () => {
+    if (!detail) return;
+    setShareBusy(true);
+    try {
+      const res = await api<{ shareToken: string; sharePath: string }>(`/history/${detail.id}/share`, {
+        method: 'POST',
+      });
+      setDetail((d) => (d ? { ...d, shared: true, shareToken: res.shareToken } : d));
+      setHands((list) => list.map((h) => (h.id === detail.id ? { ...h, shared: true } : h)));
+      const url = `${window.location.origin}${res.sharePath}`;
+      try {
+        await navigator.clipboard.writeText(url);
+        pushToast('分享链接已生成并复制', 'success');
+      } catch {
+        pushToast(`分享链接已生成：${url}`, 'info', 8000);
+      }
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setShareBusy(false);
+    }
+  };
+
+  const revokeShare = async () => {
+    if (!detail) return;
+    setShareBusy(true);
+    try {
+      await api(`/history/${detail.id}/share`, { method: 'DELETE' });
+      setDetail((d) => (d ? { ...d, shared: false, shareToken: null } : d));
+      setHands((list) => list.map((h) => (h.id === detail.id ? { ...h, shared: false } : h)));
+      pushToast('已取消分享，原链接已失效', 'success');
+    } catch (err) {
+      pushToast(errorMessage(err), 'error');
+    } finally {
+      setShareBusy(false);
     }
   };
 
@@ -89,8 +140,9 @@ export function HistoryPage() {
                           #{h.roomId}
                         </span>
                       </div>
-                      <div className="mt-0.5 text-[11px] text-[var(--text-2)]">
-                        第 {h.handNumber} 手 · {formatDateTime(h.playedAt)}
+                      <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-2)]">
+                        <span>第 {h.handNumber} 手 · {formatDateTime(h.playedAt)}</span>
+                        {h.shared && <span className="badge badge-gold !px-1.5 !py-0 !text-[10px]">已分享</span>}
                       </div>
                     </div>
                     <div
@@ -137,6 +189,51 @@ export function HistoryPage() {
               >
                 ← 返回列表
               </button>
+
+              <div className="mb-4 rounded-xl border border-[var(--line)] bg-black/20 p-3">
+                {detail.shareToken ? (
+                  <>
+                    <div className="text-xs text-[var(--text-1)]">
+                      公开分享链接已开启：任何获得链接的人都可以查看本手牌回放（弃牌玩家底牌已隐藏）。
+                    </div>
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <input
+                        readOnly
+                        value={shareUrl}
+                        className="input !min-h-[34px] min-w-0 flex-1 font-mono text-xs"
+                        onFocus={(e) => e.currentTarget.select()}
+                        aria-label="牌谱分享链接"
+                      />
+                      <button type="button" className="btn btn-sm" onClick={() => void copyShareLink()}>
+                        复制链接
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-danger btn-sm"
+                        disabled={shareBusy}
+                        onClick={() => void revokeShare()}
+                      >
+                        取消分享
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="text-xs leading-5 text-[var(--text-1)]">
+                      生成公开分享链接，让好友无需登录即可查看这手牌的回放。可随时取消分享。
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={shareBusy}
+                      onClick={() => void createShare()}
+                    >
+                      {shareBusy ? '生成中…' : '分享牌谱'}
+                    </button>
+                  </div>
+                )}
+              </div>
+
               <HandDetailView hand={detail} viewerId={userId} />
             </>
           ) : (

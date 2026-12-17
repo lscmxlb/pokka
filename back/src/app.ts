@@ -77,6 +77,8 @@ declare module 'fastify' {
 }
 
 export const AVATARS = ['spade', 'heart', 'club', 'diamond', 'crown', 'star', 'ace'];
+const TERMS_VERSION = '1.0';
+const SHARE_TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 interface UserRow {
   id: string;
@@ -261,6 +263,31 @@ function mapReportRow(row: ReportRow): ReportItem {
   };
 }
 
+interface StoredHandPlayer {
+  userId: string;
+  name: string;
+  holeCards: string[];
+  folded: boolean;
+  startStack: number;
+  endStack: number;
+  delta: number;
+  handLabel: string | null;
+}
+
+interface HandRow {
+  id: string;
+  room_id: string;
+  room_name: string;
+  hand_number: number;
+  community_cards: string[];
+  players: StoredHandPlayer[];
+  events: HandDetail['events'];
+  pots: Array<{ amount: number; winners: string[] }>;
+  message: string;
+  share_token: string | null;
+  played_at: Date | string;
+}
+
 function generateInviteCode(length = 8): string {
   const bytes = randomBytes(length);
   let code = '';
@@ -327,6 +354,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     if (method === 'OPTIONS') return;
     if (path === '/api/health' || path.startsWith('/api/auth/')) return;
     if (method === 'GET' && path === '/api/settings') return;
+    if (method === 'GET' && path.startsWith('/api/shared/hands/')) return;
     if (!path.startsWith('/api/')) return;
     const header = req.headers.authorization;
     if (!header || !header.startsWith('Bearer ')) {
@@ -416,24 +444,93 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     );
   }
 
+  function requireAcceptedTerms(value: boolean | undefined): void {
+    if (value !== true) {
+      throw new HttpError(400, '请先阅读并同意用户协议与隐私政策');
+    }
+  }
+
+  async function fetchHandRow(handId: number): Promise<HandRow | null> {
+    const res = await pool.query<HandRow>(
+      `SELECT id, room_id, room_name, hand_number, community_cards, players, events, pots, message,
+              share_token, played_at
+         FROM hands WHERE id = $1`,
+      [handId],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async function assertHandAccess(user: DbUser, handId: number, row: HandRow): Promise<void> {
+    if (user.role === 'admin') return;
+    if (!(row.players ?? []).some((p) => p.userId === user.id)) {
+      throw new HttpError(403, '无权查看该牌局记录');
+    }
+    const part = await pool.query('SELECT 1 FROM hand_participants WHERE hand_id = $1 AND user_id = $2', [
+      handId,
+      user.id,
+    ]);
+    if (part.rowCount === 0) throw new HttpError(403, '无权查看该牌局记录');
+  }
+
+  function buildHandDetail(
+    row: HandRow,
+    opts: { viewerId: string; isAdmin: boolean; publicShare: boolean },
+  ): HandDetail {
+    const players = (row.players ?? []).map((p) => {
+      const showCards = opts.publicShare
+        ? !p.folded
+        : opts.isAdmin || p.userId === opts.viewerId || !p.folded;
+      return {
+        userId: p.userId,
+        name: p.name,
+        holeCards: showCards ? p.holeCards : [],
+        folded: p.folded,
+        startStack: p.startStack,
+        endStack: p.endStack,
+        delta: p.delta,
+        handLabel: p.handLabel,
+      };
+    });
+    return {
+      id: Number(row.id),
+      roomId: row.room_id,
+      roomName: row.room_name,
+      handNumber: row.hand_number,
+      communityCards: row.community_cards ?? [],
+      players,
+      events: row.events ?? [],
+      pots: row.pots ?? [],
+      message: row.message,
+      shared: opts.publicShare ? true : Boolean(row.share_token),
+      shareToken: opts.publicShare ? null : row.share_token ?? null,
+      playedAt: new Date(row.played_at).getTime(),
+    };
+  }
+
   // ---------- Health ----------
   app.get('/api/health', async () => ({ ok: true, time: Date.now() }));
 
   // ---------- Auth ----------
   app.post('/api/auth/guest', async (req) => {
-    const body = z.object({ displayName: displayNameSchema }).parse(req.body);
+    const body = z
+      .object({ displayName: displayNameSchema, acceptedTerms: z.boolean().optional() })
+      .parse(req.body);
+    requireAcceptedTerms(body.acceptedTerms);
     const id = randomUUID();
     const res = await pool.query<UserRow>(
-      `INSERT INTO users (id, kind, identifier, display_name, avatar, role, balance)
-       VALUES ($1, 'guest', NULL, $2, $3, 'player', $4)
+      `INSERT INTO users (id, kind, identifier, display_name, avatar, role, balance, terms_accepted_at, terms_version)
+       VALUES ($1, 'guest', NULL, $2, $3, 'player', $4, NOW(), $5)
        RETURNING id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at`,
-      [id, body.displayName, randomAvatar(), config.startingChips],
+      [id, body.displayName, randomAvatar(), config.startingChips, TERMS_VERSION],
     );
     return issueAuth(res.rows[0]);
   });
 
   app.post('/api/auth/request-otp', async (req) => {
-    const body = z.object({ identifier: identifierSchema }).parse(req.body);
+    const body = z
+      .object({ identifier: identifierSchema, acceptedTerms: z.boolean().optional() })
+      .parse(req.body);
+    requireAcceptedTerms(body.acceptedTerms);
     const identifier = normalizeIdentifier(body.identifier);
     const allowed = await kv.setNx(`otp:rl:${identifier}`, '1', config.otpRateLimitSec);
     if (!allowed) {
@@ -447,6 +544,29 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
        ON CONFLICT (identifier) DO UPDATE SET code_hash = EXCLUDED.code_hash, expires_at = EXCLUDED.expires_at, created_at = NOW()`,
       [identifier, codeHash, config.otpTtlSec],
     );
+    if (config.otpDeliveryUrl) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), config.otpDeliveryTimeoutMs);
+      try {
+        const delivery = await fetch(config.otpDeliveryUrl, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(config.otpDeliveryToken ? { Authorization: `Bearer ${config.otpDeliveryToken}` } : {}),
+          },
+          body: JSON.stringify({ identifier, code, ttlSec: config.otpTtlSec, purpose: 'login' }),
+          signal: controller.signal,
+        });
+        if (!delivery.ok) throw new Error(`delivery responded HTTP ${delivery.status}`);
+      } catch (err) {
+        console.error('[otp] delivery failed', err);
+        await kv.del(`otp:rl:${identifier}`);
+        await pool.query('DELETE FROM otp_codes WHERE identifier = $1', [identifier]);
+        throw new HttpError(502, '验证码发送失败，请稍后重试');
+      } finally {
+        clearTimeout(timer);
+      }
+    }
     return config.allowOtpDev ? { ok: true, devCode: code } : { ok: true };
   });
 
@@ -456,8 +576,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
         identifier: identifierSchema,
         code: z.string().trim().regex(/^\d{6}$/, '验证码为 6 位数字'),
         displayName: displayNameSchema.optional(),
+        acceptedTerms: z.boolean().optional(),
       })
       .parse(req.body);
+    requireAcceptedTerms(body.acceptedTerms);
     const identifier = normalizeIdentifier(body.identifier);
     const otpRes = await pool.query<{ code_hash: string; expires_at: Date; expired: boolean }>(
       `SELECT code_hash, expires_at, (expires_at < NOW()) AS expired FROM otp_codes WHERE identifier = $1`,
@@ -479,9 +601,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       const role = isAdmin ? 'admin' : existing.rows[0].role;
       const displayName = body.displayName ?? existing.rows[0].display_name;
       const updated = await pool.query<UserRow>(
-        `UPDATE users SET role = $1, display_name = $2 WHERE id = $3
+        `UPDATE users SET role = $1, display_name = $2, terms_accepted_at = NOW(), terms_version = $4 WHERE id = $3
          RETURNING id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at`,
-        [role, displayName, existing.rows[0].id],
+        [role, displayName, existing.rows[0].id, TERMS_VERSION],
       );
       row = updated.rows[0];
     } else {
@@ -490,10 +612,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
         : identifier.slice(-4);
       const displayName = body.displayName ?? `玩家${namePart || identifier.slice(-4)}`;
       const inserted = await pool.query<UserRow>(
-        `INSERT INTO users (id, kind, identifier, display_name, avatar, role, balance)
-         VALUES ($1, 'registered', $2, $3, $4, $5, $6)
+        `INSERT INTO users (id, kind, identifier, display_name, avatar, role, balance, terms_accepted_at, terms_version)
+         VALUES ($1, 'registered', $2, $3, $4, $5, $6, NOW(), $7)
          RETURNING id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at`,
-        [randomUUID(), identifier, displayName, randomAvatar(), isAdmin ? 'admin' : 'player', config.startingChips],
+        [randomUUID(), identifier, displayName, randomAvatar(), isAdmin ? 'admin' : 'player', config.startingChips, TERMS_VERSION],
       );
       row = inserted.rows[0];
     }
@@ -1125,9 +1247,11 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       community_cards: string[];
       players: Array<{ userId: string; delta: number }>;
       message: string;
+      share_token: string | null;
       played_at: Date;
     }>(
-      `SELECT h.id, h.room_id, h.room_name, h.hand_number, h.community_cards, h.players, h.message, h.played_at
+      `SELECT h.id, h.room_id, h.room_name, h.hand_number, h.community_cards, h.players, h.message,
+              h.share_token, h.played_at
          FROM hands h
          JOIN hand_participants hp ON hp.hand_id = h.id
         WHERE hp.user_id = $1
@@ -1145,6 +1269,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
         communityCards: r.community_cards ?? [],
         netDelta: me?.delta ?? 0,
         resultMessage: r.message,
+        shared: Boolean(r.share_token),
         playedAt: new Date(r.played_at).getTime(),
       };
     });
@@ -1155,67 +1280,81 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const { id } = req.params as { id: string };
     const handId = Number(id);
     if (!Number.isInteger(handId) || handId <= 0) throw new HttpError(400, '牌局编号无效');
-    const res = await pool.query<{
-      id: string;
-      room_id: string;
-      room_name: string;
-      hand_number: number;
-      community_cards: string[];
-      players: Array<{
-        userId: string;
-        name: string;
-        holeCards: string[];
-        folded: boolean;
-        startStack: number;
-        endStack: number;
-        delta: number;
-        handLabel: string | null;
-      }>;
-      events: HandDetail['events'];
-      pots: Array<{ amount: number; winners: string[] }>;
-      message: string;
-      played_at: Date;
-    }>(
-      `SELECT id, room_id, room_name, hand_number, community_cards, players, events, pots, message, played_at
-         FROM hands WHERE id = $1`,
-      [handId],
-    );
-    const row = res.rows[0];
+    const row = await fetchHandRow(handId);
     if (!row) throw new HttpError(404, '牌局记录不存在');
     const user = req.authUser!;
-    const isAdmin = user.role === 'admin';
-    const playerInHand = (row.players ?? []).some((p) => p.userId === user.id);
-    if (!isAdmin) {
-      if (!playerInHand) throw new HttpError(403, '无权查看该牌局记录');
-      const part = await pool.query('SELECT 1 FROM hand_participants WHERE hand_id = $1 AND user_id = $2', [
-        handId,
-        user.id,
-      ]);
-      if (part.rowCount === 0) throw new HttpError(403, '无权查看该牌局记录');
-    }
-    const players = (row.players ?? []).map((p) => ({
-      userId: p.userId,
-      name: p.name,
-      holeCards: isAdmin || p.userId === user.id || !p.folded ? p.holeCards : [],
-      folded: p.folded,
-      startStack: p.startStack,
-      endStack: p.endStack,
-      delta: p.delta,
-      handLabel: p.handLabel,
-    }));
-    const hand: HandDetail = {
-      id: Number(row.id),
-      roomId: row.room_id,
-      roomName: row.room_name,
-      handNumber: row.hand_number,
-      communityCards: row.community_cards ?? [],
-      players,
-      events: row.events ?? [],
-      pots: row.pots ?? [],
-      message: row.message,
-      playedAt: new Date(row.played_at).getTime(),
+    await assertHandAccess(user, handId, row);
+    return {
+      hand: buildHandDetail(row, {
+        viewerId: user.id,
+        isAdmin: user.role === 'admin',
+        publicShare: false,
+      }),
     };
-    return { hand };
+  });
+
+  app.post('/api/history/:id/share', async (req) => {
+    const { id } = req.params as { id: string };
+    const handId = Number(id);
+    if (!Number.isInteger(handId) || handId <= 0) throw new HttpError(400, '牌局编号无效');
+    const row = await fetchHandRow(handId);
+    if (!row) throw new HttpError(404, '牌局记录不存在');
+    const user = req.authUser!;
+    await assertHandAccess(user, handId, row);
+    let token = row.share_token;
+    if (!token) {
+      for (let attempt = 0; attempt < 5; attempt += 1) {
+        const candidate = randomBytes(18).toString('base64url');
+        try {
+          const updated = await pool.query<{ share_token: string }>(
+            `UPDATE hands SET share_token = $1, shared_by = $2, shared_at = NOW()
+              WHERE id = $3 AND share_token IS NULL RETURNING share_token`,
+            [candidate, user.id, handId],
+          );
+          if (updated.rows[0]) {
+            token = updated.rows[0].share_token;
+            break;
+          }
+        } catch {
+          // token collision, retry with a new candidate
+        }
+      }
+      if (!token) {
+        const again = await fetchHandRow(handId);
+        token = again?.share_token ?? null;
+      }
+      if (!token) throw new HttpError(500, '生成分享链接失败，请稍后重试');
+    }
+    return { shareToken: token, sharePath: `/shared/hand/${token}` };
+  });
+
+  app.delete('/api/history/:id/share', async (req) => {
+    const { id } = req.params as { id: string };
+    const handId = Number(id);
+    if (!Number.isInteger(handId) || handId <= 0) throw new HttpError(400, '牌局编号无效');
+    const row = await fetchHandRow(handId);
+    if (!row) throw new HttpError(404, '牌局记录不存在');
+    await assertHandAccess(req.authUser!, handId, row);
+    await pool.query('UPDATE hands SET share_token = NULL, shared_by = NULL, shared_at = NULL WHERE id = $1', [
+      handId,
+    ]);
+    return { ok: true };
+  });
+
+  app.get('/api/shared/hands/:token', async (req) => {
+    const { token } = req.params as { token: string };
+    if (!SHARE_TOKEN_RE.test(token)) throw new HttpError(404, '分享链接无效或已取消');
+    const res = await pool.query<HandRow>(
+      `SELECT id, room_id, room_name, hand_number, community_cards, players, events, pots, message,
+              share_token, played_at
+         FROM hands WHERE share_token = $1`,
+      [token],
+    );
+    const row = res.rows[0];
+    if (!row) throw new HttpError(404, '分享链接无效或已取消');
+    return {
+      hand: buildHandDetail(row, { viewerId: '', isAdmin: false, publicShare: true }),
+    };
   });
 
   app.get('/api/stats', async (req) => {

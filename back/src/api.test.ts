@@ -44,6 +44,7 @@ describe('auth API', () => {
   it('guest login, /api/me and profile update', async () => {
     const res = await api<{ token: string; user: Record<string, unknown> }>(baseUrl, 'POST', '/api/auth/guest', undefined, {
       displayName: '  玩家甲  ',
+      acceptedTerms: true,
     });
     expect(res.status).toBe(200);
     const body = res.body;
@@ -71,7 +72,7 @@ describe('auth API', () => {
     const noAuth = await api(baseUrl, 'GET', '/api/me');
     expect(noAuth.status).toBe(401);
 
-    const badName = await api(baseUrl, 'POST', '/api/auth/guest', undefined, { displayName: '' });
+    const badName = await api(baseUrl, 'POST', '/api/auth/guest', undefined, { displayName: '', acceptedTerms: true });
     expect(badName.status).toBe(400);
 
     const badToken = await api(baseUrl, 'GET', '/api/me', 'invalid.token.here');
@@ -81,21 +82,24 @@ describe('auth API', () => {
   it('OTP request, rate limit, verification and admin whitelist', async () => {
     const identifier = `player-${Date.now()}@example.com`;
     const reqOtp = await api<{ ok: boolean; devCode: string }>(baseUrl, 'POST', '/api/auth/request-otp', undefined, {
+      acceptedTerms: true,
       identifier,
     });
     expect(reqOtp.status).toBe(200);
     expect(reqOtp.body.devCode).toMatch(/^\d{6}$/);
 
-    const tooFast = await api(baseUrl, 'POST', '/api/auth/request-otp', undefined, { identifier });
+    const tooFast = await api(baseUrl, 'POST', '/api/auth/request-otp', undefined, { acceptedTerms: true, identifier });
     expect(tooFast.status).toBe(429);
 
     const wrong = await api(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+      acceptedTerms: true,
       identifier,
       code: reqOtp.body.devCode === '000000' ? '111111' : '000000',
     });
     expect(wrong.status).toBe(400);
 
     const ok = await api<{ token: string; user: Record<string, unknown> }>(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+      acceptedTerms: true,
       identifier,
       code: reqOtp.body.devCode,
       displayName: '手机玩家',
@@ -108,20 +112,23 @@ describe('auth API', () => {
 
     // Reusing the same code fails
     const replay = await api(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+      acceptedTerms: true,
       identifier,
       code: reqOtp.body.devCode,
     });
     expect(replay.status).toBe(400);
 
-    const invalidEmail = await api(baseUrl, 'POST', '/api/auth/request-otp', undefined, { identifier: 'not-valid' });
+    const invalidEmail = await api(baseUrl, 'POST', '/api/auth/request-otp', undefined, { acceptedTerms: true, identifier: 'not-valid' });
     expect(invalidEmail.status).toBe(400);
 
     // Admin identifier is promoted to admin
     const adminOtp = await api<{ devCode: string }>(baseUrl, 'POST', '/api/auth/request-otp', undefined, {
+      acceptedTerms: true,
       identifier: 'Admin@Poker.local',
     });
     expect(adminOtp.status).toBe(200);
     const admin = await api<{ token: string; user: Record<string, unknown> }>(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+      acceptedTerms: true,
       identifier: 'admin@poker.local',
       code: adminOtp.body.devCode,
     });
@@ -211,10 +218,12 @@ describe('wallet, settings and admin API', () => {
     if (adminToken) return adminToken;
     for (let attempt = 0; attempt < 5; attempt++) {
       const otp = await api<{ devCode: string }>(baseUrl, 'POST', '/api/auth/request-otp', undefined, {
+        acceptedTerms: true,
         identifier: 'admin@poker.local',
       });
       if (otp.status === 200) {
         const verified = await api<{ token: string }>(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+          acceptedTerms: true,
           identifier: 'admin@poker.local',
           code: otp.body.devCode,
         });

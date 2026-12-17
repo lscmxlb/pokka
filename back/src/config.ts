@@ -25,6 +25,9 @@ export interface Config {
   bookingTickMs: number;
   tournamentTickMs: number;
   tournamentFinishDelayMs: number;
+  otpDeliveryUrl: string | null;
+  otpDeliveryToken: string | null;
+  otpDeliveryTimeoutMs: number;
 }
 
 function parseBool(v: string | undefined, fallback: boolean): boolean {
@@ -58,6 +61,9 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     bookingTickMs: Number(process.env.BOOKING_TICK_MS ?? 5000),
     tournamentTickMs: Number(process.env.TOURNAMENT_TICK_MS ?? 1000),
     tournamentFinishDelayMs: Number(process.env.TOURNAMENT_FINISH_DELAY_MS ?? 8000),
+    otpDeliveryUrl: process.env.OTP_DELIVERY_URL?.trim() || null,
+    otpDeliveryToken: process.env.OTP_DELIVERY_TOKEN?.trim() || null,
+    otpDeliveryTimeoutMs: Number(process.env.OTP_DELIVERY_TIMEOUT_MS ?? 5000),
   };
   return { ...config, ...overrides };
 }

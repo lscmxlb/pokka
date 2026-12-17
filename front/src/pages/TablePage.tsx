@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import type { ChatMessage, ClientTableState, RoomSummary } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import { formatChips, formatSigned, formatTime, PHASE_LABEL, phaseBadge } from '../lib/format';
@@ -49,6 +49,8 @@ export function TablePage() {
   const params = useParams();
   const roomId = (params.roomId ?? '').toUpperCase();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const wantSpectate = searchParams.get('spectate') === '1';
   const user = useAuthStore((s) => s.user);
   const table = useTableStore((s) => s.table);
   const connected = useTableStore((s) => s.connected);
@@ -107,6 +109,7 @@ export function TablePage() {
   const now = useNow(250);
   const skewRef = useRef(0);
   const serverNow = now + skewRef.current;
+  const spectateAttemptedRef = useRef('');
 
   useEffect(() => {
     let cancelled = false;
@@ -134,6 +137,27 @@ export function TablePage() {
     }
   }, [activeTable?.serverNow]);
 
+  const canSpectateRoom = !!roomInfo && roomInfo.kind === 'cash' && !roomInfo.isPrivate;
+
+  useEffect(() => {
+    if (!wantSpectate) {
+      spectateAttemptedRef.current = '';
+      return;
+    }
+    if (!connected || !roomInfo || roomMissing || !canSpectateRoom) return;
+    if (activeTable?.roomId === roomId) return;
+    const key = `${roomId}:${roomInfo.id}`;
+    if (spectateAttemptedRef.current === key) return;
+    spectateAttemptedRef.current = key;
+    void useTableStore.getState().spectateRoom(roomId).then((res) => {
+      if (!res.ok) {
+        pushToast(res.error ?? '观战失败，请稍后重试', 'error');
+        spectateAttemptedRef.current = '';
+        navigate('/', { replace: true });
+      }
+    });
+  }, [wantSpectate, connected, roomInfo, roomMissing, canSpectateRoom, activeTable?.roomId, roomId, navigate]);
+
   const turnKey = activeTable
     ? `${activeTable.handNumber}:${activeTable.phase}:${activeTable.currentTurnPlayerId ?? ''}:${activeTable.yourTurn}`
     : '';
@@ -149,7 +173,8 @@ export function TablePage() {
   const viewer = activeTable?.viewer ?? null;
   const viewerId = viewer?.playerId ?? user?.id ?? null;
   const me = activeTable?.players.find((p) => p.id === viewerId) ?? null;
-  const isHost = !!activeTable && user?.id === activeTable.hostId;
+  const spectating = activeTable?.spectating ?? false;
+  const isHost = !!activeTable && !activeTable.spectating && user?.id === activeTable.hostId;
   const isTournament = activeTable?.kind === 'tournament';
   const isActivePhase = !!activeTable && activeTable.phase !== 'waiting' && activeTable.phase !== 'showdown';
   const eligibleCount = activeTable
@@ -244,6 +269,12 @@ export function TablePage() {
   }, [activeTable?.result]);
 
   const doLeave = () => {
+    if (activeTable?.spectating) {
+      useTableStore.getState().leaveRoom();
+      pushToast('已退出观战', 'success');
+      navigate('/');
+      return;
+    }
     const wasActive = isActivePhase;
     useTableStore.getState().leaveRoom();
     pushToast(wasActive ? '已申请离桌，本手结束后自动结算' : '已离桌并结算筹码', 'success');
@@ -255,8 +286,17 @@ export function TablePage() {
       navigate('/');
       return;
     }
+    if (activeTable.spectating) {
+      doLeave();
+      return;
+    }
     if (isActivePhase) setConfirmLeave(true);
     else doLeave();
+  };
+
+  const switchToSeat = () => {
+    useTableStore.getState().leaveRoom();
+    navigate(`/table/${roomId}`, { replace: true });
   };
 
   const handleStart = async () => {
@@ -273,7 +313,7 @@ export function TablePage() {
     setConfirmClose(false);
     try {
       await api(`/rooms/${roomId}`, { method: 'DELETE' });
-      useTableStore.setState({ table: null, joinInfo: null, chats: [], kickedNotice: null });
+      useTableStore.setState({ table: null, joinInfo: null, spectateInfo: null, chats: [], kickedNotice: null });
       pushToast('房间已关闭', 'success');
       navigate('/');
     } catch (err) {
@@ -292,6 +332,26 @@ export function TablePage() {
   };
 
   if (!activeTable) {
+    if (wantSpectate && roomInfo && canSpectateRoom && !roomMissing) {
+      return (
+        <div className="flex min-h-screen items-center justify-center p-6">
+          <div className="panel w-full max-w-sm p-6 text-center">
+            <div className="text-3xl text-[var(--gold)]">♠</div>
+            <h2 className="mt-3 text-lg font-semibold">正在进入观战…</h2>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-1)]">
+              观战模式下所有玩家底牌均已隐藏，你将以旁观视角实时查看牌局进程。
+            </p>
+            <button
+              type="button"
+              className="btn mt-5"
+              onClick={() => navigate(roomInfo.kind === 'tournament' ? '/tournaments' : '/')}
+            >
+              返回大厅
+            </button>
+          </div>
+        </div>
+      );
+    }
     return (
       <JoinPanel
         roomId={roomId}
@@ -382,6 +442,11 @@ export function TablePage() {
             </span>
             <span className="badge badge-gold font-mono tracking-wider">#{activeTable.roomId}</span>
             {isTournament && <span className="badge badge-purple">锦标赛</span>}
+            {spectating && (
+              <span className="badge badge-gold" data-testid="spectator-badge">
+                观战 · {activeTable.spectatorCount} 人
+              </span>
+            )}
           </div>
           <div className="hidden items-center gap-2 text-xs text-[var(--text-1)] lg:flex">
             <span>
@@ -407,19 +472,24 @@ export function TablePage() {
             >
               {skinCapability.supported ? (use3D ? '3D 牌桌 · 切至 2D' : '2D 牌桌 · 切至 3D') : '2D 兼容模式'}
             </button>
-            {!isTournament && (
+            {!isTournament && !spectating && (
               <button type="button" className="btn btn-ghost btn-sm" onClick={copyInvite}>
                 复制邀请链接
               </button>
             )}
-            {canRebuy && !isTournament && (
+            {canRebuy && !isTournament && !spectating && (
               <button type="button" className="btn btn-sm" onClick={handleRebuy}>
                 补码至 {formatChips(activeTable.startingChips)}
               </button>
             )}
-            {me && !isTournament && (
+            {me && !isTournament && !spectating && (
               <button type="button" className="btn btn-sm" onClick={requestLeave}>
                 离桌
+              </button>
+            )}
+            {spectating && (
+              <button type="button" className="btn btn-sm" onClick={requestLeave}>
+                退出观战
               </button>
             )}
             {isHost && !isTournament && (
@@ -745,7 +815,29 @@ export function TablePage() {
             )}
           </div>
 
-          <div className="panel p-3 sm:p-4">
+          {spectating && (
+            <div className="panel flex flex-wrap items-center justify-between gap-3 p-3 sm:p-4" data-testid="spectate-banner">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 text-sm font-semibold text-[var(--gold)]">
+                  观战模式
+                  <span className="badge badge-gold !py-0">底牌已隐藏</span>
+                </div>
+                <div className="mt-1 text-xs leading-5 text-[var(--text-1)]">
+                  你正在以旁观视角观看本桌牌局，无法参与行动或发言。当前观战 {activeTable.spectatorCount} 人，空余座位可入座参与下一手。
+                </div>
+              </div>
+              <div className="flex shrink-0 items-center gap-2">
+                <button type="button" className="btn btn-gold-fill btn-sm" onClick={switchToSeat}>
+                  入座参与
+                </button>
+                <button type="button" className="btn btn-sm" onClick={requestLeave}>
+                  退出观战
+                </button>
+              </div>
+            </div>
+          )}
+
+          <div className={`panel p-3 sm:p-4 ${spectating ? 'hidden' : ''}`}>
             <div className="flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2.5">
                 <div className={`flex items-center gap-1.5 ${me?.folded ? 'opacity-50' : ''}`}>
@@ -993,7 +1085,7 @@ export function TablePage() {
         </div>
 
         <aside className="panel sticky top-[66px] hidden h-[calc(100vh-82px)] w-[290px] shrink-0 flex-col overflow-hidden lg:flex">
-          <ChatPanel chats={chats} events={activeTable.events} />
+          <ChatPanel chats={chats} events={activeTable.events} readOnly={spectating} />
         </aside>
       </div>
 
@@ -1010,7 +1102,7 @@ export function TablePage() {
               </button>
             </div>
             <div className="flex min-h-0 flex-1 flex-col">
-              <ChatPanel chats={chats} events={activeTable.events} />
+              <ChatPanel chats={chats} events={activeTable.events} readOnly={spectating} />
             </div>
           </div>
         </div>
@@ -1085,6 +1177,7 @@ function JoinPanel({
 }) {
   const user = useAuthStore((s) => s.user);
   const connected = useTableStore((s) => s.connected);
+  const navigate = useNavigate();
   const [buyIn, setBuyIn] = useState(0);
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -1308,6 +1401,15 @@ function JoinPanel({
                       : `入座并带入 ${formatChips(buyIn)} 筹码`}
               </button>
             </form>
+            {!isTournament && !room.isPrivate && (
+              <button
+                type="button"
+                className="btn btn-ghost mt-3 w-full"
+                onClick={() => navigate(`/table/${room.id}?spectate=1`)}
+              >
+                先观战（底牌隐藏 · 不占用座位）
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1329,9 +1431,11 @@ const QUICK_PHRASES = ['大家好', 'Nice hand!', 'Good luck', '谢谢', 'GG', '
 function ChatPanel({
   chats,
   events,
+  readOnly = false,
 }: {
   chats: ChatMessage[];
   events: ClientTableState['events'];
+  readOnly?: boolean;
 }) {
   const currentUserId = useAuthStore((s) => s.user?.id ?? null);
   const [text, setText] = useState('');
@@ -1402,6 +1506,12 @@ function ChatPanel({
           })
         )}
       </div>
+      {readOnly ? (
+        <div className="border-t border-[var(--line)] px-3 py-2.5 text-xs text-[var(--text-2)]">
+          观战模式下可查看牌桌动态，入座后才能发言。
+        </div>
+      ) : (
+        <>
       <div className="flex flex-wrap gap-1.5 border-t border-[var(--line)] px-2.5 py-2">
         {QUICK_PHRASES.map((phrase) => (
           <button
@@ -1427,6 +1537,8 @@ function ChatPanel({
           发送
         </button>
       </form>
+        </>
+      )}
       <div className="border-t border-[var(--line)] px-3 py-2">
         <div className="mb-1 text-[10px] tracking-wider text-[var(--text-2)]">牌局动态</div>
         <div className="scroll-thin flex max-h-[110px] flex-col gap-1 overflow-y-auto">

@@ -39,11 +39,13 @@ interface TableStore {
   chats: ChatMessage[];
   kickedNotice: string | null;
   joinInfo: JoinInfo | null;
+  spectateInfo: string | null;
   bookingReminder: BookingReminder | null;
   tournamentVersion: number;
   connect: (token: string) => void;
   disconnect: () => void;
   joinRoom: (payload: JoinInfo) => Promise<AckResult>;
+  spectateRoom: (roomId: string) => Promise<AckResult>;
   leaveRoom: () => void;
   startHand: (roomId: string) => Promise<AckResult>;
   sendAction: (action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number }) => Promise<AckResult>;
@@ -84,6 +86,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
   chats: [],
   kickedNotice: null,
   joinInfo: null,
+  spectateInfo: null,
   bookingReminder: null,
   tournamentVersion: 0,
 
@@ -103,7 +106,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
 
     socket.on('connect', () => {
       set({ connected: true });
-      const { joinInfo, table } = get();
+      const { joinInfo, spectateInfo, table } = get();
       if (joinInfo && table && table.roomId === joinInfo.roomId) {
         socket.emit(
           'table:join',
@@ -116,6 +119,14 @@ export const useTableStore = create<TableStore>((set, get) => ({
             }
           },
         );
+      } else if (spectateInfo) {
+        socket.emit('table:spectate', { roomId: spectateInfo }, (res) => {
+          if (!res?.ok) {
+            const message = res?.error ?? '重新进入观战失败';
+            pushToast(message, 'error', 5000);
+            set({ table: null, spectateInfo: null, chats: [], kickedNotice: message });
+          }
+        });
       }
     });
     socket.on('disconnect', () => set({ connected: false }));
@@ -125,7 +136,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
     socket.on('table:state', (payload) => set({ table: payload.state }));
     socket.on('table:kicked', (payload) => {
       pushToast(payload.reason, 'error', 5000);
-      set({ table: null, joinInfo: null, chats: [], kickedNotice: payload.reason });
+      set({ table: null, joinInfo: null, spectateInfo: null, chats: [], kickedNotice: payload.reason });
     });
     socket.on('table:error', (payload) => pushToast(payload.message, 'error'));
     socket.on('table:toast', (payload) => pushToast(payload.message, payload.kind));
@@ -167,6 +178,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
       table: null,
       chats: [],
       joinInfo: null,
+      spectateInfo: null,
       kickedNotice: null,
       bookingReminder: null,
     });
@@ -202,6 +214,40 @@ export const useTableStore = create<TableStore>((set, get) => ({
       const roomChanged = !prev || prev.roomId !== payload.roomId.toUpperCase();
       set({
         joinInfo: payload,
+        spectateInfo: null,
+        ...(roomChanged ? { chats: [] } : {}),
+      });
+    }
+    return res;
+  },
+
+  spectateRoom: async (roomId) => {
+    const normalized = roomId.toUpperCase();
+    let socket = get().socket;
+    if (!socket) return { ok: false, error: '尚未连接服务器' };
+    if (!socket.connected) {
+      const sock = socket;
+      await new Promise<void>((resolve) => {
+        const timer = window.setTimeout(() => {
+          sock.off('connect', onConnect);
+          resolve();
+        }, 4000);
+        const onConnect = () => {
+          window.clearTimeout(timer);
+          resolve();
+        };
+        sock.once('connect', onConnect);
+      });
+      socket = get().socket;
+    }
+    if (!socket || !socket.connected) return { ok: false, error: '网络连接失败，请稍后重试' };
+    const res = await emitAck(socket, 'table:spectate', { roomId: normalized });
+    if (res.ok) {
+      const prev = get().table;
+      const roomChanged = !prev || prev.roomId !== normalized;
+      set({
+        spectateInfo: normalized,
+        joinInfo: null,
         ...(roomChanged ? { chats: [] } : {}),
       });
     }
@@ -209,13 +255,15 @@ export const useTableStore = create<TableStore>((set, get) => ({
   },
 
   leaveRoom: () => {
-    const { socket, joinInfo } = get();
+    const { socket, joinInfo, spectateInfo } = get();
     if (socket && socket.connected) {
       socket.emit('table:leave', {});
     } else if (joinInfo) {
       pushToast('网络已断开，离开请求将在重连后由服务端结算', 'info');
+    } else if (spectateInfo) {
+      pushToast('网络已断开，已退出观战', 'info');
     }
-    set({ table: null, joinInfo: null, chats: [] });
+    set({ table: null, joinInfo: null, spectateInfo: null, chats: [] });
   },
 
   startHand: async (roomId) => {

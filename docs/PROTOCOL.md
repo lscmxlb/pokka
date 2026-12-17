@@ -1,10 +1,10 @@
-# 接口与实时协议（PROTOCOL）v1.4
+# 接口与实时协议（PROTOCOL）v1.5
 
 ## 1. 通用
 - Base URL：`/api`（开发环境 Vite 代理到后端 `http://127.0.0.1:4000`）。
 - 鉴权：`Authorization: Bearer <JWT>`；JWT 载荷 `{ sub: userId, role, name }`，默认 7 天有效。
 - 登录设备标识（已注册用户）：登录请求与 Socket 握手可携带客户端生成的 `X-Device-Id` 请求头 / `auth.deviceId`，格式 `^[A-Za-z0-9_-]{8,100}$`。服务端在注册用户 `verify-otp` 成功前与 Socket 鉴权时记录设备；同一用户已登记设备数达到 `MAX_DEVICES_PER_USER`（默认 5）且为新设备时返回 403「登录设备数已达上限（N 台），请联系管理员解绑旧设备后再试」。游客及未携带设备标识的请求不做设备限制。
-- 错误响应：`{ "error": "中文错误信息" }`，HTTP 状态码 400/401/403/404/409/429/500。
+- 错误响应：`{ "error": "中文错误信息" }`，HTTP 状态码 400/401/403/404/409/429/500/502。
 - 时间均为毫秒时间戳（UTC）。
 
 ## 2. REST API
@@ -12,18 +12,23 @@
 ### 认证
 | 方法 | 路径 | 请求 | 响应 |
 |---|---|---|---|
-| POST | `/api/auth/guest` | `{displayName}` | `{token, user}` |
-| POST | `/api/auth/request-otp` | `{identifier}` | `{ok, devCode?}` |
-| POST | `/api/auth/verify-otp` | `{identifier, code, displayName?}` | `{token, user}` |
+| POST | `/api/auth/guest` | `{displayName, acceptedTerms: true}` | `{token, user}` |
+| POST | `/api/auth/request-otp` | `{identifier, acceptedTerms: true}` | `{ok, devCode?}` |
+| POST | `/api/auth/verify-otp` | `{identifier, code, displayName?, acceptedTerms: true}` | `{token, user}` |
 | GET | `/api/me` | - | `{user}` |
 | PATCH | `/api/me` | `{displayName?, avatar?}` | `{user}` |
 
 `identifier` 规则：含 `@` 视为邮箱，否则须为 5–20 位数字手机号。
 
+合规同意：三个认证接口均要求请求体 `acceptedTerms === true`，否则返回 400「请先阅读并同意用户协议与隐私政策」。同意后服务端记录 `users.terms_accepted_at`（同意时间）与 `users.terms_version`（当前 `'1.0'`）；已有用户重新登录会刷新同意时间与版本。
+
+验证码投递：默认非生产模式响应包含 `devCode`；若配置 `OTP_DELIVERY_URL`，`request-otp` 在写入 OTP 后向该地址 POST JSON `{identifier, code, ttlSec, purpose: 'login'}`（`Content-Type: application/json`；配置 `OTP_DELIVERY_TOKEN` 时附带 `Authorization: Bearer <token>`；超时 `OTP_DELIVERY_TIMEOUT_MS` 默认 5000ms）。投递失败（非 2xx/超时/异常）返回 502「验证码发送失败，请稍后重试」，并删除本次 OTP 记录与限流键以便立即重试；`devCode` 仅在 `allowOtpDev=true` 时返回。
+
 ### 公开配置
 | 方法 | 路径 | 响应 |
 |---|---|---|
 | GET | `/api/settings` | `{announcement: {text, enabled}, activities: Activity[]}`，无需登录；仅返回启用且处于生效时间窗口内的活动（最多 10 条） |
+| GET | `/api/shared/hands/:token` | 公开牌谱分享回放，无需登录；返回 `{hand: HandDetail}`，见「历史与统计」 |
 
 ### 钱包
 | 方法 | 路径 | 响应 |
@@ -38,7 +43,7 @@
 | GET | `/api/rooms/:id` | - | `{room}` |
 | DELETE | `/api/rooms/:id` | - | `{ok}`（房主或管理员） |
 
-`RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, hostId, hostName, kind: 'cash'|'tournament', tournamentId: string|null, createdAt}`。
+`RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, spectatorCount, hostId, hostName, kind: 'cash'|'tournament', tournamentId: string|null, createdAt}`。`spectatorCount` 为当前通过 `table:spectate` 观战该房间的 Socket 连接数（每人多标签连接分别计数）。
 
 `GET /api/rooms` 与大厅推送仅包含 `kind='cash'` 的公开房间；锦标赛房间为私密房间，不出现在公开列表。锦标赛房间调用 `DELETE /api/rooms/:id` 或后台 `POST /api/admin/rooms/:id/close` 返回 409「赛事牌桌请通过赛事管理操作」。
 
@@ -79,9 +84,14 @@
 ### 历史与统计
 | 方法 | 路径 | 响应 |
 |---|---|---|
-| GET | `/api/history?limit=30` | `{hands: HandSummary[]}` |
-| GET | `/api/history/:id` | `{hand: HandDetail}`（仅参与者或管理员） |
+| GET | `/api/history?limit=30` | `{hands: HandSummary[]}`（`HandSummary.shared` 标识是否已开启分享） |
+| GET | `/api/history/:id` | `{hand: HandDetail}`（仅参与者或管理员；含 `shared`、`shareToken`） |
+| POST | `/api/history/:id/share` | `{shareToken, sharePath}`（参与者或管理员；幂等，已有 token 时直接返回原 token；`sharePath = '/shared/hand/' + shareToken`） |
+| DELETE | `/api/history/:id/share` | `{ok: true}`（参与者或管理员；撤销分享并清空 token，原链接立即返回 404） |
+| GET | `/api/shared/hands/:token` | 公开（无需登录）：`{hand: HandDetail}`；仅展示未弃牌玩家底牌，`shareToken` 恒为 `null`，`shared = true`；token 无效或已撤销返回 404「分享链接无效或已取消」 |
 | GET | `/api/stats` | `{handsPlayed, handsWon, netChips, biggestWin}` |
+
+`HandDetail` 在既有字段基础上新增 `shared: boolean`、`shareToken: string | null`。分享 token 为 24 字符 base64url 随机串（正则 `^[A-Za-z0-9_-]{16,64}$`，数据库唯一部分索引）。非参与者/非管理员访问详情、创建或撤销分享返回 403「无权查看该牌局记录」；私有详情中参与者/管理员可见全部底牌，公开回放接口对已弃牌玩家返回 `holeCards: []`。
 
 ### 积分、等级、排行榜与道具
 | 方法 | 路径 | 请求 | 响应 |
@@ -167,8 +177,9 @@
 ### 客户端 → 服务端
 | 事件 | 载荷 | 说明 |
 |---|---|---|
-| `table:join` | `{roomId, buyIn?, password?}` | 入座（自动扣款）/ 重连恢复 |
-| `table:leave` | `{}` | 离桌结算 |
+| `table:join` | `{roomId, buyIn?, password?}` | 入座（自动扣款）/ 重连恢复；若当前用户在其他房间以观战身份连接，入座时先清理其观战登记 |
+| `table:spectate` | `{roomId}` | 观战（需登录）：仅公开现金牌桌（`kind='cash' && !isPrivate`），且当前用户未入座任何牌桌；否则返回错误。成功加入房间频道并推送含该视角的状态 |
+| `table:leave` | `{}` | 离桌结算；观战连接调用时退出观战并清理观战计数 |
 | `table:start` | `{roomId}` | 请求开始下一手（任意已入座玩家） |
 | `table:action` | `{action: {type: 'fold'|'check'|'call'|'raise', to?: number}}` | 玩家行动 |
 | `table:rebuy` | `{amount?}` | 补码至初始筹码（仅允许补码且非行动中） |
@@ -178,8 +189,8 @@
 | 事件 | 载荷 | 说明 |
 |---|---|---|
 | `lobby:rooms` | `{rooms: RoomSummary[]}` | 房间列表更新 |
-| `table:state` | `{state: ClientTableState}` | 个人视角牌桌状态快照（每次变化推送） |
-| `table:kicked` | `{reason}` | 被移出/超时踢出/房间关闭；客户端必须清空牌桌返回大厅 |
+| `table:state` | `{state: ClientTableState}` | 个人/观战视角牌桌状态快照（每次变化按房间频道内各 Socket 身份分别计算并推送） |
+| `table:kicked` | `{reason}` | 被移出/超时踢出/房间关闭；观战者同样在房间关闭时收到（如「房主已关闭房间」）；客户端必须清空牌桌返回大厅 |
 | `table:error` | `{message}` | 操作失败提示 |
 | `table:toast` | `{message, kind}` | 轻量通知（入座、离桌、买入等） |
 | `chat:message` | `{id, userId, name, text, at}` | 牌桌消息 |
@@ -197,24 +208,31 @@
   dealerPlayerId: string|null, smallBlindPlayerId: string|null, bigBlindPlayerId: string|null,
   maxPlayers, startingChips, allowRebuy, turnTimeoutSec, autoNextAt: number|null,
   hostId, hostName,
+  spectating: boolean,               // 当前视角是否为观战（无座位）
+  spectatorCount: number,            // 当前观战连接数
   kind: 'cash'|'tournament', tournamentId: string|null, tournamentLevel: number|null, nextBlindUpAt: number|null,
   players: [{
     id, name, avatar, seatIndex, stack, currentBet, totalContributed,
     folded, allIn, connected, pendingLeave,
-    holeCards: string[]|null,          // 仅自己或摊牌时可见
+    holeCards: string[]|null,          // 仅自己或摊牌时可见；观战视角恒为 null
     handLabel: string|null,            // 摊牌时
     lastActionLabel: string|null,
     frame: string|null,                // 佩戴的头像边框道具 ID
     title: string|null,                // 佩戴的称号道具 ID
   }],
-  viewer: { playerId, holeCards: string[], bestHandLabel: string|null },
-  yourTurn: boolean,
+  viewer: { playerId, holeCards: string[], bestHandLabel: string|null } | null, // 观战视角为 null
+  yourTurn: boolean,                 // 观战视角恒为 false
   availableActions: { fold: boolean, check: boolean, call: boolean, callAmount: number,
-                      raise: boolean, minRaiseTo: number, maxRaiseTo: number } | null,
-  result: { showdown: [{playerId, name, holeCards, handLabel, won}], pots: [{amount, winners:[id]}], message } | null,
+                      raise: boolean, minRaiseTo: number, maxRaiseTo: number } | null, // 观战视角为 null
+  result: { showdown: [{playerId, name, holeCards, handLabel, won}], pots: [{amount, winners:[id]}], message } | null, // 观战视角 showdown[].holeCards 恒为 []
   serverNow: number
 }
 ```
+
+### P3（v1.5）协议要点摘要
+- 观战：`ClientTableState.spectating` 为 `true` 时 `viewer=null`、`yourTurn=false`、`availableActions=null`、所有 `players[].holeCards=null`、摊牌 `result.showdown[].holeCards=[]`；观战者调用 `table:action` / `table:chat` / `table:start` / `table:rebuy` 均返回错误；仅公开现金牌桌允许观战，私密房与锦标赛房拒绝；观战者调用 `table:join` 成功入座时自动移除其观战登记并广播 `spectatorCount` 变化；断线、`table:leave`、房间关闭时清理观战登记（关闭时向观战者发送 `table:kicked`）。
+- 牌谱分享：参与者/管理员可创建与撤销分享 token；`GET /api/history/:id` 返回 `shared` 与 `shareToken`（未分享为 `false`/`null`），历史列表返回 `shared`；公开回放 `GET /api/shared/hands/:token` 无需 JWT，已弃牌玩家底牌为 `[]`，不返回 token。
+- 合规同意与验证码投递：见第 2 节认证说明与「REST API → 认证」。
 
 ### P2 协议类型摘要
 - `TournamentSummary` / `TournamentDetail` / `TournamentEntry` / `CreateTournamentRequest` 见上方锦标赛章节；`RiskCollusionRow` / `RiskCollusionFactors` 见进阶防伙牌章节。
@@ -235,6 +253,9 @@
 - 牌桌内所有操作（含 AFK 踢出、管理员关桌）必须保证客户端收到明确终态消息（`table:kicked`）或最新 `table:state`，不允许出现“客户端仍显示旧操作栏但服务端已移除玩家”的冻结状态。
 - 重连后 `table:join` 幂等：若用户已在房内，直接回传当前 `table:state`，不重复扣款。
 - 预约到点创建牌桌后必须向预约玩家推送 `booking:reminder`（含 `roomId` 与 `message`）；若更新预约状态失败则关闭刚创建的牌桌。
-- 公开配置 `GET /api/settings` 仅暴露公告与生效活动；其余 `/api/*` 除健康检查与认证接口外均需有效 JWT。
+- 公开配置 `GET /api/settings` 仅暴露公告与生效活动；公开牌谱分享 `GET /api/shared/hands/:token` 无需 JWT 且不泄露 token 与其他牌局数据；其余 `/api/*` 除健康检查与认证接口外均需有效 JWT。
+- 观战隔离：观战连接不占用座位、不计入 `playerCount`；任何观战视角不得收到任何玩家底牌（包括摊牌结果）；观战者不能执行玩家操作或聊天；同一用户入座其他牌桌/本桌时清理其观战 Socket 登记。
+- 牌谱分享越权：仅该手牌参与者或管理员可创建/撤销分享与查看私有详情，否则 403；撤销后公开链接必须立即 404。
+- 合规与投递：认证接口未传 `acceptedTerms: true` 返回 400；验证码投递 Webhook 失败返回 502 且本次验证码与限流键被清理，允许立即重试。
 - 俱乐部/举报/预约/赛事接口的越权与状态冲突分别返回 403/404/409；设备超限返回 403。
 - 锦标赛牌桌：非参赛玩家 `table:join` 被拒绝；`table:leave` 与 `table:rebuy` 返回错误（`table:chat` 允许）；管理员关房/删除房间返回 409「赛事牌桌请通过赛事管理操作」；赛事结束/淘汰必须通过 `table:kicked` 与 `tournament:finished` 明确通知客户端，避免停留旧牌桌。

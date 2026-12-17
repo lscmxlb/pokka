@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import type { Activity, PublicUser, RoomBooking, RoomSummary } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import { formatChips, formatDateTime, formatTime, phaseBadge } from '../lib/format';
@@ -383,7 +383,7 @@ export function LobbyPage() {
                     {room.allowRebuy && <span className="badge !py-0">可补码</span>}
                     <span>{formatTime(room.createdAt)} 创建</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex items-center gap-1.5">
                     {isHost && (
                       <button
                         type="button"
@@ -393,12 +393,22 @@ export function LobbyPage() {
                         关闭
                       </button>
                     )}
+                    {room.kind === 'cash' && !room.isPrivate && (
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm"
+                        onClick={() => navigate(`/table/${room.id}?spectate=1`)}
+                        title="观战模式隐藏所有玩家底牌"
+                      >
+                        观战
+                      </button>
+                    )}
                     <button
                       type="button"
                       className="btn btn-primary btn-sm"
                       onClick={() => navigate(`/table/${room.id}`)}
                     >
-                      {isHost ? '进入' : full ? '观战 / 入座' : '加入'}
+                      {isHost ? '进入' : full ? '已满 · 查看' : '加入'}
                     </button>
                   </div>
                 </div>
@@ -440,6 +450,19 @@ export function LobbyPage() {
           </form>
         </Modal>
       )}
+
+      <footer className="mt-10 border-t border-[var(--line)] pt-4 pb-2 text-center text-[11px] leading-6 text-[var(--text-2)]">
+        <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1">
+          <Link to="/legal/terms" className="hover:text-[var(--gold)]">用户协议</Link>
+          <Link to="/legal/privacy" className="hover:text-[var(--gold)]">隐私政策</Link>
+          <Link to="/legal/anti-addiction" className="hover:text-[var(--gold)]">防沉迷与理性娱乐</Link>
+          <Link to="/legal/minors" className="hover:text-[var(--gold)]">未成年人保护</Link>
+          <Link to="/legal/anti-addiction" className="hover:text-[var(--gold)]">理性游戏 · 请勿沉迷</Link>
+        </div>
+        <p className="mt-1.5">
+          Poker Hall 仅提供虚拟筹码娱乐体验，不支持任何形式的真钱充值、提现、兑换或抽水，未成年人禁止使用。
+        </p>
+      </footer>
 
       {showCreate && <CreateRoomModal onClose={() => setShowCreate(false)} />}
 

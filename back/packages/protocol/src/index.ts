@@ -108,6 +108,7 @@ export interface RoomSummary {
   status: 'open' | 'closed';
   phase: 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
   playerCount: number;
+  spectatorCount: number;
   hostId: string;
   hostName: string;
   kind: 'cash' | 'tournament';
@@ -209,6 +210,8 @@ export interface ClientTableState {
   tournamentLevel: number | null;
   nextBlindUpAt: number | null;
   players: ClientPlayer[];
+  spectating: boolean;
+  spectatorCount: number;
   viewer: {
     playerId: string;
     holeCards: string[];
@@ -237,6 +240,7 @@ export interface HandSummary {
   communityCards: string[];
   netDelta: number;
   resultMessage: string;
+  shared: boolean;
   playedAt: number;
 }
 
@@ -271,6 +275,8 @@ export interface HandDetail {
   }>;
   pots: Array<{ amount: number; winners: string[] }>;
   message: string;
+  shared: boolean;
+  shareToken: string | null;
   playedAt: number;
 }
 
@@ -541,6 +547,10 @@ export interface ServerToClientEvents {
 export interface ClientToServerEvents {
   'table:join': (
     payload: { roomId: string; buyIn?: number; password?: string },
+    ack?: (res: { ok: boolean; error?: string }) => void,
+  ) => void;
+  'table:spectate': (
+    payload: { roomId: string },
     ack?: (res: { ok: boolean; error?: string }) => void,
   ) => void;
   'table:leave': (payload?: Record<string, never>, ack?: (res: { ok: boolean; error?: string }) => void) => void;

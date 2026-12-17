@@ -77,10 +77,12 @@ async function createRoomAs(token: string, overrides: Record<string, unknown> = 
 
 async function getAdminToken(): Promise<string> {
   const otp = await api<{ devCode: string }>(baseUrl, 'POST', '/api/auth/request-otp', undefined, {
+    acceptedTerms: true,
     identifier: 'admin@poker.local',
   });
   if (otp.status !== 200) throw new Error(`admin otp failed: ${JSON.stringify(otp)}`);
   const verified = await api<{ token: string }>(baseUrl, 'POST', '/api/auth/verify-otp', undefined, {
+    acceptedTerms: true,
     identifier: 'admin@poker.local',
     code: otp.body.devCode,
   });
