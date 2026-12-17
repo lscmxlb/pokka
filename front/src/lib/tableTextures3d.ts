@@ -298,7 +298,7 @@ export function chipFaceTexture(denomValue: number): THREE.CanvasTexture {
     }
 
     const label = denom.label;
-    const fontSize = label.length >= 3 ? 128 : label.length === 2 ? 190 : 200;
+    const fontSize = label.length >= 3 ? 146 : label.length === 2 ? 208 : 228;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.font = `900 ${fontSize}px Georgia, "Times New Roman", serif`;

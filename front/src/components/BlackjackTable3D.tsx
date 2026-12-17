@@ -841,9 +841,9 @@ export default function BlackjackTable3D({
 
       if (p.bet > 0) {
         const groups = breakdownChips(p.bet, 3);
-        const bx = pos.x * 0.64;
-        const bz = pos.z * 0.55;
-        const chipScale = 0.72;
+        const bx = pos.x * 0.68;
+        const bz = pos.z * 0.58;
+        const chipScale = groups.length >= 3 ? 0.9 : 1.08;
         const colStep = CHIP_COL_STEP * chipScale;
         const yStep = CHIP_Y_STEP * chipScale;
         groups.forEach((g, col) => {
@@ -860,7 +860,7 @@ export default function BlackjackTable3D({
           for (let i = 0; i < visible; i += 1) {
             const chip = new THREE.Mesh(ctx.chipGeo, mats);
             chip.scale.setScalar(chipScale);
-            chip.rotation.y = col * 0.35 + i * 0.21;
+            chip.rotation.y = Math.PI / 2;
             chip.position.set(colX, 0.112 + i * yStep, bz);
             chipGroup.add(chip);
           }

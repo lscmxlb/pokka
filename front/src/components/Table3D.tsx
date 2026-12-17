@@ -599,7 +599,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
         for (let i = 0; i < visible; i += 1) {
           const chip = new THREE.Mesh(ctx.chipGeo, mats);
           chip.scale.setScalar(options.scale);
-          chip.rotation.y = col * 0.35 + i * 0.21;
+          chip.rotation.y = Math.PI / 2;
           const baseY = options.baseY + i * CHIP_Y_STEP * options.scale;
           chip.position.set(colX, baseY, cz);
           group.add(chip);
