@@ -15,6 +15,7 @@ interface Table3DProps {
   state: ClientTableState;
   felt: string;
   feltDark: string;
+  landscape?: boolean;
   onFallback: (reason: string) => void;
 }
 
@@ -72,10 +73,16 @@ function labelTexture(text: string): THREE.CanvasTexture {
   return texture;
 }
 
-export default function Table3D({ state, felt, feltDark, onFallback }: Table3DProps) {
+export default function Table3D({ state, felt, feltDark, landscape = false, onFallback }: Table3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onFallbackRef = useRef(onFallback);
   onFallbackRef.current = onFallback;
+  const landscapeRef = useRef(landscape);
+  const resizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    landscapeRef.current = landscape;
+    resizeRef.current?.();
+  }, [landscape]);
 
   const sceneRef = useRef<{
     renderer: THREE.WebGLRenderer;
@@ -357,16 +364,23 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       const tanHalf = Math.tan((CAM_FOV * Math.PI) / 360);
-      const frontZ = 1.18;
-      const needDepth =
-        (frontZ * Math.sin(CAM_ELEV)) / (0.93 * tanHalf) + frontZ * Math.cos(CAM_ELEV);
-      const needWidth = 1.86 / (tanHalf * Math.max(0.4, camera.aspect));
-      const dist = Math.max(needDepth, needWidth, 2.8);
+      let dist: number;
+      if (landscapeRef.current && camera.aspect > 1.35) {
+        const needWidth = 1.5 / (tanHalf * Math.max(0.45, camera.aspect));
+        dist = Math.max(2.62, needWidth);
+      } else {
+        const frontZ = 1.18;
+        const needDepth =
+          (frontZ * Math.sin(CAM_ELEV)) / (0.93 * tanHalf) + frontZ * Math.cos(CAM_ELEV);
+        const needWidth = 1.86 / (tanHalf * Math.max(0.4, camera.aspect));
+        dist = Math.max(needDepth, needWidth, 2.8);
+      }
       camBase.set(0, Math.sin(CAM_ELEV) * dist, CAM_LOOK_Z + Math.cos(CAM_ELEV) * dist);
       camera.position.copy(camBase);
       camera.lookAt(0, 0, CAM_LOOK_Z);
       camera.updateProjectionMatrix();
     };
+    resizeRef.current = resize;
     resize();
     const observer = new ResizeObserver(resize);
     observer.observe(container);
@@ -462,6 +476,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       baseTrimMat.dispose();
       shadowGeo.dispose();
       shadowMat.dispose();
+      resizeRef.current = null;
       sceneRef.current = null;
     };
   }, []);
@@ -487,7 +502,9 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     const nowMs = performance.now();
     const prevCards = prevCardsRef.current;
     const nextDealAnims = ctx.dealAnims.filter(
-      (anim) => ctx.cardMeshes.includes(anim.mesh) || ctx.holeMeshes.includes(anim.mesh),
+      (anim) =>
+        ctx.cardMeshes.includes(anim.mesh) ||
+        (!landscape && ctx.holeMeshes.includes(anim.mesh)),
     );
     const deckFrom = new THREE.Vector3(-1.02, 0.46, 0.18);
     const scheduleDeal = (
@@ -542,6 +559,10 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       const mesh = ctx.holeMeshes[i];
       const card = holes[i] ?? null;
       nextHoles[i] = card;
+      if (landscape) {
+        mesh.visible = false;
+        continue;
+      }
       const mat = mesh.material as THREE.MeshBasicMaterial;
       const rotZTo = i === 0 ? 0.08 : -0.08;
       const target = new THREE.Vector3(i === 0 ? -HOLE_X : HOLE_X, CARD_Y + 0.004, HOLE_Z);
@@ -665,7 +686,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
         baseDelay: 120,
       });
     }
-  }, [state, felt, feltDark]);
+  }, [state, felt, feltDark, landscape]);
 
   return <div ref={containerRef} className="absolute inset-0 h-full w-full" data-testid="table-3d" />;
 }

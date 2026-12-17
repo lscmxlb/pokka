@@ -28,7 +28,7 @@ import { findItem, itemColor, useCatalogStore } from '../store/catalog';
 import { useTableStore } from '../store/table';
 import { pushToast } from '../store/toast';
 import { Modal } from '../components/Modal';
-import { Avatar } from '../components/Avatar';
+import { CartoonAvatar } from '../components/CartoonAvatar';
 import { PlayingCard } from '../components/PlayingCard';
 import { DealerFigure, type DealerAction } from '../components/DealerFigure';
 import {
@@ -83,8 +83,27 @@ function handValue(cards: string[]): { total: number; soft: boolean } {
   return { total, soft };
 }
 
-function bjSeatPoint(index: number, count: number, mobile: boolean): { x: number; y: number } {
+function bjSeatPoint(
+  index: number,
+  count: number,
+  mobile: boolean,
+  landscape = false,
+): { x: number; y: number } {
   const total = Math.max(1, count);
+  if (landscape) {
+    if (total === 1) return { x: 50, y: 88 };
+    const slots: Array<{ x: number; y: number }> = [];
+    for (let i = 0; i < total; i += 1) {
+      if (i === 0) slots.push({ x: 10, y: 84 });
+      else if (i === 1) slots.push({ x: 90, y: 84 });
+      else if (i === 2) slots.push({ x: 8, y: 50 });
+      else if (i === 3) slots.push({ x: 92, y: 50 });
+      else if (i === 4) slots.push({ x: 27, y: 85 });
+      else if (i === 5) slots.push({ x: 73, y: 85 });
+      else slots.push({ x: 25, y: 30 });
+    }
+    return slots[Math.min(index, slots.length - 1)];
+  }
   if (total === 1) return { x: 50, y: mobile ? 78 : 76 };
   const angle = 172 - (164 * index) / (total - 1);
   const rad = (angle * Math.PI) / 180;
@@ -175,7 +194,7 @@ function BjPlayerSeat({ player, x, y, phase, isTurn, isSelf, cardVersion }: BjPl
         )}
 
         {showCards && player.bet > 0 && (
-          <div className="mb-1 flex items-center gap-1 rounded-full border border-[rgba(212,168,83,0.32)] bg-black/40 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#f0d9a6]">
+          <div className="bj-seat-bet mb-1 flex items-center gap-1 rounded-full border border-[rgba(212,168,83,0.32)] bg-black/40 px-2 py-0.5 text-[10px] font-semibold tabular-nums text-[#f0d9a6]">
             <span className="inline-block h-2 w-2 rounded-full bg-[var(--gold)]" />
             下注 {formatChips(player.bet)}
             {player.hands.some((h) => h.doubled) && (
@@ -184,37 +203,37 @@ function BjPlayerSeat({ player, x, y, phase, isTurn, isSelf, cardVersion }: BjPl
           </div>
         )}
 
-        <div className="relative">
-          <Avatar
+        <div className="bj-seat-avatar relative">
+          <CartoonAvatar
             avatar={player.avatar}
-            size="md"
+            size={50}
             active={isTurn}
             frame={frameItem}
-            className={isTurn ? 'ring-2 ring-[var(--gold)] ring-offset-2 ring-offset-[#0b1a14]' : ''}
+            className={isTurn ? 'seat-avatar-active' : ''}
           />
         </div>
 
         {titleItem && (
           <div
-            className="mt-1 max-w-full truncate rounded-full border px-1.5 py-[1px] text-[9px] font-semibold leading-4"
+            className="bj-seat-title mt-1 max-w-full truncate rounded-full border px-1.5 py-[1px] text-[9px] font-semibold leading-4"
             style={{ color: titleColor, borderColor: `${titleColor}66`, backgroundColor: `${titleColor}1f` }}
             title={titleItem.name}
           >
             {titleItem.name}
           </div>
         )}
-        <div className="mt-0.5 flex max-w-full items-center justify-center gap-1 text-[11px] font-medium text-[var(--text-0)] sm:text-xs">
+        <div className="bj-seat-name mt-0.5 flex max-w-full items-center justify-center gap-1 text-[11px] font-medium text-[var(--text-0)] sm:text-xs">
           <span className="truncate">{player.name}</span>
           {player.isBot && (
             <span className="badge badge-purple !px-1.5 !py-0 !text-[9px] !leading-4">电脑</span>
           )}
           {isSelf ? <span className="shrink-0">（我）</span> : null}
         </div>
-        <div className="text-[11px] font-semibold tabular-nums text-[#f0d9a6] sm:text-xs">
+        <div className="bj-seat-stack text-[11px] font-semibold tabular-nums text-[#f0d9a6] sm:text-xs">
           ◉ {formatChips(player.stack)}
         </div>
 
-        <div className="mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-0.5">
+        <div className="bj-seat-badges mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-0.5">
           {player.pendingLeave && (
             <span className="badge badge-gold !px-1.5 !py-0 !text-[9px] !leading-4">离桌中</span>
           )}
@@ -238,7 +257,7 @@ function BjPlayerSeat({ player, x, y, phase, isTurn, isSelf, cardVersion }: BjPl
 
         {player.lastActionLabel && phase !== 'settled' && (
           <div
-            className="mt-1 max-w-full truncate rounded-md border border-white/10 bg-black/45 px-1.5 py-0.5 text-[10px] text-[var(--text-1)]"
+            className="bj-seat-action mt-1 max-w-full truncate rounded-md border border-white/10 bg-black/45 px-1.5 py-0.5 text-[10px] text-[var(--text-1)]"
             title={player.lastActionLabel}
           >
             {player.lastActionLabel}
@@ -247,7 +266,7 @@ function BjPlayerSeat({ player, x, y, phase, isTurn, isSelf, cardVersion }: BjPl
 
         {phase === 'settled' && player.net !== 0 && (
           <div
-            className={`mt-1 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
+            className={`bj-seat-net mt-1 rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums ${
               player.net > 0
                 ? 'bg-[rgba(95,191,143,0.18)] text-[var(--success)]'
                 : 'bg-[rgba(224,108,95,0.16)] text-[var(--danger)]'
@@ -321,11 +340,23 @@ export function BlackjackPage() {
   const [isTouchDevice] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
   );
+  const [shortLandscape, setShortLandscape] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: landscape) and (max-height: 500px)');
+    const onChange = () => setShortLandscape(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const {
     active: landscapeMode,
     enter: enterLandscape,
     exit: exitLandscape,
   } = useMobileLandscape();
+  const compactLandscape = landscapeMode || shortLandscape;
 
   const [roomInfo, setRoomInfo] = useState<RoomSummary | null>(null);
   const [roomLoading, setRoomLoading] = useState(true);
@@ -688,13 +719,13 @@ export function BlackjackPage() {
   const seatCount = sortedPlayers.length;
   const points = sortedPlayers.map((p, i) => ({
     player: p,
-    pos: bjSeatPoint(i, seatCount, isMobile),
+    pos: bjSeatPoint(i, seatCount, isMobile, compactLandscape),
   }));
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[rgba(8,19,15,0.9)] backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:min-h-[54px]">
+    <div className={`game-page bj-page flex min-h-screen flex-col${compactLandscape ? ' game-landscape' : ''}`}>
+      <header className="game-header sticky top-0 z-40 border-b border-[var(--line)] bg-[rgba(8,19,15,0.9)] backdrop-blur">
+        <div className="game-header-inner mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:min-h-[54px]">
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -702,8 +733,8 @@ export function BlackjackPage() {
           >
             ← 返回大厅
           </button>
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="max-w-[160px] truncate text-sm font-semibold text-[var(--text-0)] sm:max-w-[260px] sm:text-base">
+          <div className="game-title flex min-w-0 items-center gap-2">
+            <span className="game-room-name max-w-[160px] truncate text-sm font-semibold text-[var(--text-0)] sm:max-w-[260px] sm:text-base">
               {active.roomName}
             </span>
             <span className="badge badge-gold font-mono tracking-wider">#{active.roomId}</span>
@@ -723,7 +754,7 @@ export function BlackjackPage() {
             <span>· 初始 {formatChips(active.startingChips)}</span>
             {active.roundNumber > 0 && <span>· 第 {active.roundNumber} 局</span>}
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <div className="game-header-actions ml-auto flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               className={`btn btn-sm ${use3D ? 'btn-gold-fill' : 'btn-ghost'}`}
@@ -750,7 +781,7 @@ export function BlackjackPage() {
             )}
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-sm landscape-hide"
               onClick={toggleSound}
               title="切换发牌、筹码与结算音效"
               aria-pressed={!soundMuted}
@@ -759,7 +790,7 @@ export function BlackjackPage() {
               音效{soundMuted ? '关' : '开'}
             </button>
             {!spectating && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={copyInvite}>
+              <button type="button" className="btn btn-ghost btn-sm landscape-hide" onClick={copyInvite}>
                 复制邀请链接
               </button>
             )}
@@ -798,7 +829,7 @@ export function BlackjackPage() {
         </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-2 py-3 sm:px-3">
+      <div className="game-body mx-auto flex w-full max-w-[1440px] flex-1 flex-col gap-3 px-2 py-3 sm:px-3">
         {!connected && (
           <div className="flex items-center gap-2 rounded-xl border border-[rgba(212,168,83,0.45)] bg-[var(--gold-soft)] px-4 py-2 text-sm text-[#f0d9a6]">
             <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--gold)]" />
@@ -806,7 +837,7 @@ export function BlackjackPage() {
           </div>
         )}
 
-        <div className={`bj-stage table-stage relative mx-auto w-full max-w-[1320px] select-none${use3D ? ' bj-stage-3d' : ''}`}>
+        <div className={`bj-stage game-stage table-stage relative mx-auto w-full max-w-[1320px] select-none${use3D ? ' bj-stage-3d' : ''}`}>
           {use3D ? (
             <>
               <div className="absolute inset-0 overflow-hidden rounded-[28px]">
@@ -824,6 +855,7 @@ export function BlackjackPage() {
                     dealerAction={dealerAction}
                     onFallback={handle3DFallback}
                     compact={compact3d}
+                    landscape={compactLandscape}
                   />
                 </Suspense>
               </div>
@@ -876,7 +908,7 @@ export function BlackjackPage() {
                       <PlayingCard
                         key={`${active.roundNumber}-d-${i}-${c}`}
                         card={c}
-                        size={isMobile ? 'sm' : 'md'}
+                        size={compactLandscape ? 'lg' : isMobile ? 'sm' : 'md'}
                         animate
                         className="bj-deal-card"
                       />
@@ -885,7 +917,7 @@ export function BlackjackPage() {
                       <PlayingCard
                         key={`${active.roundNumber}-hole`}
                         faceDown
-                        size={isMobile ? 'sm' : 'md'}
+                        size={compactLandscape ? 'lg' : isMobile ? 'sm' : 'md'}
                         className="bj-deal-card"
                       />
                     )}
@@ -901,8 +933,8 @@ export function BlackjackPage() {
                   </>
                 ) : (
                   <>
-                    <PlayingCard card={null} size={isMobile ? 'sm' : 'md'} />
-                    <PlayingCard card={null} size={isMobile ? 'sm' : 'md'} />
+                    <PlayingCard card={null} size={compactLandscape ? 'lg' : isMobile ? 'sm' : 'md'} />
+                    <PlayingCard card={null} size={compactLandscape ? 'lg' : isMobile ? 'sm' : 'md'} />
                   </>
                 )}
               </div>
@@ -922,6 +954,34 @@ export function BlackjackPage() {
                 cardVersion={cardVersion}
               />
             ))}
+
+          {compactLandscape && viewerCards && viewerCards.hands.length > 0 && (
+            <div className="stage-hero-hand bj-stage-hero" data-testid="bj-stage-my-cards">
+              {viewerCards.hands.map((h, i) => {
+                const hv = handValue(h.cards);
+                return (
+                  <div key={`hero-${i}`} className="stage-hero-group">
+                    <div className="flex items-center gap-1">
+                      {h.cards.map((c, ci) => (
+                        <PlayingCard
+                          key={`${active.roundNumber}-hero-${i}-${ci}-${c}`}
+                          card={c}
+                          size="xl"
+                          animate
+                          className="bj-deal-card stage-hero-card"
+                        />
+                      ))}
+                    </div>
+                    <span className="bj-total-pill">
+                      {viewerCards.hands.length > 1 ? `第${i + 1}手 ` : ''}
+                      {h.busted ? '爆' : hv.total}
+                      {hv.soft && !h.busted ? ' 软' : ''}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
 
           {settledVisible && (
             <div className="absolute inset-0 z-30 flex items-center justify-center p-2 sm:p-4">
@@ -1060,8 +1120,8 @@ export function BlackjackPage() {
           </div>
         )}
 
-        <div className={`panel p-3 sm:p-4 ${spectating ? 'hidden' : ''}`}>
-          <div className="flex flex-wrap items-start gap-3">
+        <div className={`bj-control-panel panel p-3 sm:p-4 ${spectating ? 'hidden' : ''}`}>
+          <div className="game-info-row flex flex-wrap items-start gap-3">
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-xs tracking-wider text-[var(--text-2)]">我的手牌</span>
@@ -1172,10 +1232,11 @@ export function BlackjackPage() {
             </div>
           </div>
 
-          <div className="divider my-3" />
+          <div className="divider game-panel-divider my-3" />
 
+          <div className="game-action-area bj-action-area">
           {active.phase === 'waiting' ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="bj-action-row flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-[var(--text-2)]">
                 {me
                   ? '至少需要 1 名有筹码的玩家即可开始下注，公开牌桌电脑陪玩会自动参与。'
@@ -1194,8 +1255,8 @@ export function BlackjackPage() {
             </div>
           ) : active.phase === 'betting' ? (
             aa?.canBet ? (
-              <div className="flex flex-col gap-3">
-                <div className="flex flex-wrap items-center gap-2">
+              <div className="bj-bet-box flex flex-col gap-3">
+                <div className="bj-bet-presets flex flex-wrap items-center gap-2">
                   <span className="text-xs text-[var(--text-1)]">选择下注金额：</span>
                   {betPresets.map((amount) => (
                     <button
@@ -1209,7 +1270,7 @@ export function BlackjackPage() {
                     </button>
                   ))}
                 </div>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="bj-bet-custom flex flex-wrap items-center gap-2">
                   <label className="text-xs text-[var(--text-1)]" htmlFor="bj-bet-input">
                     自定义
                   </label>
@@ -1230,12 +1291,12 @@ export function BlackjackPage() {
                     }}
                     aria-label="自定义下注金额"
                   />
-                  <span className="text-[11px] text-[var(--text-2)]">
+                  <span className="bj-bet-limit text-[11px] text-[var(--text-2)]">
                     限额 {formatChips(aa.minBet)} ~ {formatChips(aa.maxBet)}
                   </span>
                   <button
                     type="button"
-                    className="btn btn-gold-fill btn-lg ml-auto min-w-[160px]"
+                    className="btn btn-gold-fill btn-lg bj-bet-submit ml-auto min-w-[160px]"
                     onClick={() => send({ type: 'bet', amount: clampedBet })}
                   >
                     下注 {formatChips(clampedBet)}
@@ -1243,7 +1304,7 @@ export function BlackjackPage() {
                 </div>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="bj-action-row flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-[var(--text-2)]">
                   {me && me.pendingLeave
                     ? '你已申请离桌，等待本局结束自动结算。'
@@ -1259,7 +1320,7 @@ export function BlackjackPage() {
               </div>
             )
           ) : active.phase === 'settled' ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="bj-action-row flex flex-wrap items-center justify-between gap-2">
               <div className="text-xs text-[var(--text-2)]">
                 {active.autoNextAt
                   ? `${autoNextSec} 秒后自动进入下一局下注，也可提前开始。`
@@ -1277,7 +1338,7 @@ export function BlackjackPage() {
               )}
             </div>
           ) : active.yourTurn && aa ? (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="bj-action-buttons flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 className="btn btn-success btn-lg min-w-[110px] flex-1 sm:flex-none"
@@ -1322,7 +1383,7 @@ export function BlackjackPage() {
               </button>
             </div>
           ) : (
-            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-2)]">
+            <div className="bj-action-row flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-2)]">
               <span>
                 {active.phase === 'dealing'
                   ? '荷官正在逐张发牌…'
@@ -1337,6 +1398,7 @@ export function BlackjackPage() {
               )}
             </div>
           )}
+          </div>
         </div>
       </div>
 

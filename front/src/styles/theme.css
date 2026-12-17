@@ -472,6 +472,40 @@ h3 {
   font-size: 9.5px;
 }
 
+.pcard-xl {
+  width: 88px;
+  height: 126px;
+  border-radius: 10px;
+}
+.pcard-xl .pc-corner {
+  font-size: 27px;
+}
+.pcard-xl .pc-pips {
+  inset: 11% 17%;
+}
+.pcard-xl .pc-pip {
+  font-size: 22px;
+}
+.pcard-xl .pc-pip-ace {
+  font-size: 56px;
+}
+.pcard-xl .pc-ace-letter {
+  display: none;
+}
+.pcard-xl .pc-face {
+  inset: 7% 10%;
+  border-radius: 8px;
+}
+.pcard-xl .pc-face-rank {
+  font-size: 53px;
+}
+.pcard-xl .pc-face-suit {
+  font-size: 21px;
+}
+.pcard-xl .pc-face-name {
+  font-size: 11px;
+}
+
 .pcard-back {
   align-items: center;
   justify-content: center;
@@ -502,6 +536,9 @@ h3 {
 }
 .pcard-lg .pc-back-emblem {
   font-size: 26px;
+}
+.pcard-xl .pc-back-emblem {
+  font-size: 30px;
 }
 .pcard-empty {
   background: rgba(0, 0, 0, 0.16);
@@ -1252,3 +1289,525 @@ body.force-landscape header > div {
   padding-bottom: 4px;
   gap: 4px 8px;
 }
+
+/* ===== Original cartoon avatars ===== */
+.cartoon-avatar {
+  background: rgba(8, 19, 15, 0.55);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+.seat-avatar-active {
+  box-shadow:
+    0 0 0 2px var(--gold),
+    0 0 16px rgba(212, 168, 83, 0.65) !important;
+}
+
+/* ===== Compact wide (phone landscape) game layout ===== */
+.stage-hero-hand {
+  display: none;
+}
+.game-landscape {
+  min-height: 0 !important;
+  height: 100dvh;
+  overflow: hidden;
+}
+body.force-landscape .game-landscape {
+  height: 100%;
+}
+.game-landscape .game-header {
+  position: static;
+  flex: 0 0 auto;
+}
+.game-landscape .game-header-inner {
+  min-height: 0 !important;
+  height: 40px;
+  flex-wrap: nowrap;
+  gap: 4px 6px;
+  padding: 3px 6px !important;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.game-landscape .game-header-inner::-webkit-scrollbar {
+  display: none;
+}
+.game-landscape .game-header .btn {
+  min-height: 30px !important;
+  height: 30px;
+  padding: 2px 8px !important;
+  font-size: 11.5px;
+  line-height: 1.1;
+  white-space: nowrap;
+  border-radius: 8px;
+}
+.game-landscape .game-header .game-title {
+  flex: 0 1 auto;
+  gap: 4px;
+  overflow: hidden;
+}
+.game-landscape .game-header .game-room-name {
+  font-size: 12px;
+  max-width: 92px;
+}
+.game-landscape .game-header .badge {
+  font-size: 10px !important;
+  padding: 1px 5px !important;
+  white-space: nowrap;
+}
+.game-landscape .game-header .landscape-hide {
+  display: none !important;
+}
+.game-landscape .game-header-actions {
+  flex-wrap: nowrap;
+  gap: 4px;
+  margin-left: auto;
+}
+.game-landscape .game-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: 3px 5px 4px !important;
+  gap: 4px !important;
+  max-width: none;
+  overflow: hidden;
+}
+.game-landscape .game-body-col {
+  min-height: 0;
+  gap: 4px !important;
+}
+.game-landscape .game-stage {
+  flex: 1 1 auto;
+  height: auto !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  width: 100%;
+}
+.game-landscape .game-body > .panel,
+.game-landscape .game-body-col > .panel {
+  flex: 0 0 auto;
+}
+.game-landscape .bj-control-panel,
+.game-landscape .table-control-panel {
+  padding: 4px 6px !important;
+  border-radius: 12px;
+  background: rgba(7, 18, 14, 0.94);
+}
+.game-landscape .game-info-row,
+.game-landscape .game-panel-divider {
+  display: none !important;
+}
+.game-landscape .game-action-area {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+}
+.game-landscape .game-action-area > * {
+  width: 100%;
+}
+.game-landscape .game-action-area .btn-lg {
+  min-height: 42px !important;
+  padding: 5px 12px !important;
+  font-size: 14px;
+}
+.game-landscape .game-action-area .btn {
+  min-height: 34px;
+}
+.game-landscape .game-action-area .btn kbd {
+  display: none;
+}
+.game-landscape .bj-action-buttons {
+  flex-wrap: nowrap;
+  gap: 6px;
+  width: 100%;
+}
+.game-landscape .bj-action-buttons .btn {
+  flex: 1 1 0;
+  min-width: 0 !important;
+  min-height: 44px !important;
+  padding: 4px 8px !important;
+  font-size: 15px !important;
+}
+.game-landscape .bj-bet-box {
+  flex-direction: row;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+}
+.game-landscape .bj-bet-presets,
+.game-landscape .bj-bet-custom {
+  flex-wrap: nowrap;
+  gap: 5px;
+  flex: 0 0 auto;
+}
+.game-landscape .bj-bet-presets > span:first-child,
+.game-landscape .bj-bet-custom label,
+.game-landscape .bj-bet-limit {
+  display: none;
+}
+.game-landscape .bj-chip-btn {
+  padding: 5px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.game-landscape .bj-bet-box .input {
+  min-height: 34px !important;
+  height: 34px;
+  width: 92px !important;
+  font-size: 13px;
+}
+.game-landscape .bj-bet-submit {
+  margin-left: auto;
+  min-width: 120px !important;
+  min-height: 40px !important;
+}
+.game-landscape .table-turn-row {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+.game-landscape .table-main-buttons {
+  flex: 0 0 auto;
+  gap: 6px;
+}
+.game-landscape .table-main-buttons .btn {
+  min-width: 86px !important;
+  min-height: 42px !important;
+  padding: 4px 10px !important;
+  font-size: 14px;
+}
+.game-landscape .table-raise-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 8px !important;
+  border-radius: 10px;
+  overflow: hidden;
+}
+.game-landscape .table-raise-top {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+  gap: 5px;
+}
+.game-landscape .table-raise-top > span {
+  display: none;
+}
+.game-landscape .table-raise-top > div {
+  gap: 4px;
+  flex-wrap: nowrap;
+}
+.game-landscape .table-raise-top .input {
+  min-height: 34px !important;
+  height: 34px;
+  width: 82px !important;
+  padding: 2px 6px !important;
+  font-size: 12px;
+}
+.game-landscape .table-raise-top .btn {
+  min-height: 34px !important;
+  padding: 2px 8px !important;
+  font-size: 12px;
+  white-space: nowrap;
+}
+.game-landscape .table-raise-bottom {
+  margin-top: 0 !important;
+  flex: 1 1 auto;
+  flex-wrap: nowrap;
+  gap: 5px;
+  min-width: 0;
+}
+.game-landscape .table-raise-bottom .slider {
+  min-width: 54px;
+  flex: 1 1 70px;
+}
+.game-landscape .table-raise-bottom .btn {
+  min-height: 28px !important;
+  padding: 1px 6px !important;
+  font-size: 11px;
+}
+.game-landscape .table-raise-hint {
+  display: none;
+}
+
+/* Hero hand shown large on the table in wide gameplay */
+.game-landscape .stage-hero-hand {
+  display: flex;
+  position: absolute;
+  left: 50%;
+  bottom: 2px;
+  transform: translateX(-50%);
+  z-index: 25;
+  align-items: flex-end;
+  gap: 12px;
+  pointer-events: none;
+  filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.45));
+}
+.game-landscape .stage-hero-group {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+}
+.game-landscape .stage-hero-group .bj-total-pill {
+  position: absolute;
+  right: -20px;
+  bottom: 26px;
+  padding: 1px 6px;
+  font-size: 10px;
+  background: rgba(8, 20, 15, 0.92);
+}
+.game-landscape .stage-hero-hand .pcard-xl {
+  width: 78px;
+  height: 112px;
+  border-radius: 9px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-corner {
+  font-size: 23px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-pip {
+  font-size: 19px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-pip-ace {
+  font-size: 48px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-face {
+  border-radius: 7px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-face-rank {
+  font-size: 45px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-face-suit {
+  font-size: 18px;
+}
+.game-landscape .stage-hero-hand .pcard-xl .pc-face-name {
+  font-size: 9.5px;
+}
+.game-landscape .table-stage-hero {
+  bottom: 4px;
+}
+.game-landscape .table-stage-hero .pcard-xl {
+  width: 74px;
+  height: 104px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand {
+  bottom: 0;
+}
+.game-landscape .bj-stage-3d .stage-hero-group .bj-total-pill {
+  right: -18px;
+  bottom: 22px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl {
+  width: 64px;
+  height: 92px;
+  border-radius: 8px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-corner {
+  font-size: 20px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-pip {
+  font-size: 17px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-pip-ace {
+  font-size: 42px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-face {
+  border-radius: 7px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-face-rank {
+  font-size: 39px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-face-suit {
+  font-size: 15.5px;
+}
+.game-landscape .bj-stage-3d .stage-hero-hand .pcard-xl .pc-face-name {
+  font-size: 8.5px;
+}
+
+/* 2D Blackjack landscape stage */
+.game-landscape .bj-stage:not(.bj-stage-3d) .bj-felt-wrap {
+  inset: 24% 8% 7% 8%;
+}
+.game-landscape .bj-stage:not(.bj-stage-3d) .bj-felt {
+  border-width: 7px;
+}
+.game-landscape .bj-stage:not(.bj-stage-3d) .bj-felt > div:first-child {
+  display: none;
+}
+.game-landscape .bj-dealer {
+  height: 25%;
+  top: 0;
+}
+.game-landscape .bj-dealer-label {
+  display: none;
+}
+.game-landscape .bj-dealer-cards {
+  top: 31% !important;
+  gap: 5px;
+}
+.game-landscape .bj-seat {
+  width: 82px;
+}
+.game-landscape .bj-seat-card {
+  padding: 2px 3px;
+  border-radius: 10px;
+  background: rgba(6, 18, 13, 0.55);
+  gap: 0;
+}
+.game-landscape .bj-seat .cartoon-avatar {
+  width: 36px !important;
+  height: 36px !important;
+}
+.game-landscape .bj-seat-title,
+.game-landscape .bj-seat-badges,
+.game-landscape .bj-seat-bet,
+.game-landscape .bj-seat-action,
+.game-landscape .bj-seat-net {
+  display: none;
+}
+.game-landscape .bj-seat-name {
+  margin-top: 1px;
+  font-size: 10px !important;
+  line-height: 12px;
+  max-width: 78px;
+}
+.game-landscape .bj-seat-name .badge,
+.game-landscape .bj-seat-name > span:last-child:not(.truncate) {
+  display: none;
+}
+.game-landscape .bj-seat-stack {
+  font-size: 10px !important;
+  line-height: 12px;
+}
+.game-landscape .bj-hand-row {
+  min-height: 0;
+  gap: 1px;
+}
+.game-landscape .bj-hand-row + .bj-hand-row {
+  margin-top: 2px;
+}
+.game-landscape .bj-hand-row .pcard-xs {
+  width: 21px;
+  height: 29px;
+}
+.game-landscape .bj-hand-row .bj-total-pill {
+  padding: 0 4px;
+  font-size: 9px;
+}
+.game-landscape .bj-seat-self .bj-hand-row + .bj-hand-row,
+.game-landscape .bj-seat-self .mb-1.flex.w-full {
+  display: none;
+}
+.game-landscape .bj-seat-card > div.mt-1:last-child {
+  margin-top: 0;
+}
+
+/* 2D Hold'em landscape stage */
+.game-landscape .table-stage:not(.bj-stage) .felt-rail {
+  inset: 5% 3% !important;
+}
+.game-landscape .table-stage .felt-center {
+  justify-content: flex-start;
+  gap: 2px;
+  padding-top: 1.5%;
+  padding-bottom: 26%;
+}
+.game-landscape .table-stage .felt-center .pcard-lg {
+  width: 64px;
+  height: 92px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-corner {
+  font-size: 20px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-pip {
+  font-size: 17px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-pip-ace {
+  font-size: 42px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-face-rank {
+  font-size: 39px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-face-suit {
+  font-size: 15.5px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-face-name {
+  font-size: 8.5px;
+}
+.game-landscape .table-stage .felt-center .pcard-lg .pc-face {
+  border-radius: 7px;
+}
+.game-landscape .table-stage .felt-center .pot-chip-stack {
+  display: none;
+}
+.game-landscape .table-stage .felt-bet-line {
+  display: none;
+}
+.game-landscape .community-empty {
+  display: none !important;
+}
+.game-landscape .empty-seat {
+  display: none !important;
+}
+.game-landscape .chips-fx-layer {
+  display: none !important;
+}
+.game-landscape .seat-root {
+  width: 82px !important;
+}
+.game-landscape .seat-card {
+  padding: 2px 3px;
+  border-radius: 10px;
+  background: rgba(6, 18, 13, 0.6);
+  gap: 0;
+}
+.game-landscape .seat-title,
+.game-landscape .seat-badges {
+  display: none;
+}
+.game-landscape .seat-cards {
+  height: 28px;
+  margin-bottom: 1px;
+  gap: 2px;
+}
+.game-landscape .seat-cards .pcard-xs {
+  width: 20px;
+  height: 28px;
+}
+.game-landscape .seat-self .seat-cards {
+  display: none;
+}
+.game-landscape .seat-avatar .cartoon-avatar {
+  width: 36px !important;
+  height: 36px !important;
+}
+.game-landscape .seat-name {
+  margin-top: 1px;
+  font-size: 10px !important;
+  line-height: 12px;
+  max-width: 78px;
+}
+.game-landscape .seat-name .badge,
+.game-landscape .seat-name > span:last-child:not(.truncate) {
+  display: none;
+}
+.game-landscape .seat-stack {
+  font-size: 10px !important;
+  line-height: 12px;
+}
+.game-landscape .seat-action {
+  margin-top: 0;
+  padding: 0 4px;
+  font-size: 9px;
+  line-height: 13px;
+  max-width: 76px;
+}
+.game-landscape .seat-winner {
+  margin-top: 1px;
+  font-size: 9px !important;
+  padding: 1px 5px !important;
+}
+

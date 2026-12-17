@@ -42,7 +42,14 @@ function seatPoint(
   seatIndex: number,
   maxPlayers: number,
   mobile = false,
+  landscape = false,
+  isSelf = false,
 ): { x: number; y: number } {
+  if (landscape) {
+    if (isSelf) return { x: 9, y: 88 };
+    const theta = Math.PI / 2 + (2 * Math.PI * seatIndex) / Math.max(1, maxPlayers);
+    return { x: 50 + 40 * Math.cos(theta), y: 50 + 29 * Math.sin(theta) };
+  }
   const theta = Math.PI / 2 + (2 * Math.PI * seatIndex) / Math.max(1, maxPlayers);
   const cos = Math.cos(theta);
   const sin = Math.sin(theta);
@@ -54,8 +61,74 @@ function seatPoint(
   return { x: 50 + 43 * cos, y };
 }
 
-function betPoint(pos: { x: number; y: number }): { x: number; y: number } {
-  return { x: pos.x + (50 - pos.x) * 0.42, y: pos.y + (50 - pos.y) * 0.42 };
+function betPoint(
+  pos: { x: number; y: number },
+  landscape = false,
+): { x: number; y: number } {
+  const t = landscape ? 0.34 : 0.42;
+  if (landscape) return { x: pos.x + (50 - pos.x) * t, y: pos.y + (44 - pos.y) * t };
+  return { x: pos.x + (50 - pos.x) * t, y: pos.y + (50 - pos.y) * t };
+}
+
+const LANDSCAPE_OPPONENT_SLOTS: Record<number, Array<[number, number]>> = {
+  1: [[88, 60]],
+  2: [
+    [90, 68],
+    [13, 36],
+  ],
+  3: [
+    [90, 72],
+    [86, 24],
+    [15, 38],
+  ],
+  4: [
+    [90, 74],
+    [86, 24],
+    [15, 26],
+    [13, 58],
+  ],
+  5: [
+    [90, 76],
+    [88, 38],
+    [84, 14],
+    [14, 24],
+    [11, 56],
+  ],
+};
+
+function landscapeSeatPoint(
+  players: Array<{ id: string; seatIndex: number }>,
+  playerId: string,
+  viewerId: string | null,
+): { x: number; y: number } {
+  const selfSeated = !!viewerId && players.some((p) => p.id === viewerId);
+  if (selfSeated) {
+    if (playerId === viewerId) return { x: 9, y: 88 };
+    const others = players
+      .filter((p) => p.id !== viewerId)
+      .sort((a, b) => a.seatIndex - b.seatIndex);
+    const slots = LANDSCAPE_OPPONENT_SLOTS[Math.min(5, Math.max(1, others.length))] ?? LANDSCAPE_OPPONENT_SLOTS[5];
+    const idx = Math.max(0, others.findIndex((p) => p.id === playerId));
+    const slot = slots[idx % slots.length];
+    return { x: slot[0], y: slot[1] };
+  }
+  const sorted = [...players].sort((a, b) => a.seatIndex - b.seatIndex);
+  const count = Math.max(1, sorted.length);
+  const idx = Math.max(0, sorted.findIndex((p) => p.id === playerId));
+  const theta = Math.PI / 2 + (2 * Math.PI * idx) / count;
+  return { x: 50 + 40 * Math.cos(theta), y: 50 + 30 * Math.sin(theta) };
+}
+
+function playerSeatPoint(
+  players: Array<{ id: string; seatIndex: number }>,
+  player: { id: string; seatIndex: number },
+  viewerId: string | null,
+  maxPlayers: number,
+  isMobile: boolean,
+  landscape: boolean,
+): { x: number; y: number } {
+  if (landscape) return landscapeSeatPoint(players, player.id, viewerId);
+  return seatPoint(player.seatIndex, maxPlayers, isMobile, false, player.id === viewerId);
 }
 
 interface ChipFx {
@@ -98,11 +171,23 @@ export function TablePage() {
   const [isTouchDevice] = useState(
     () => typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches,
   );
+  const [shortLandscape, setShortLandscape] = useState(
+    () =>
+      typeof window !== 'undefined' &&
+      window.matchMedia('(orientation: landscape) and (max-height: 500px)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(orientation: landscape) and (max-height: 500px)');
+    const onChange = () => setShortLandscape(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const {
     active: landscapeMode,
     enter: enterLandscape,
     exit: exitLandscape,
   } = useMobileLandscape();
+  const compactLandscape = landscapeMode || shortLandscape;
   const catalogItems = useCatalogStore((s) => s.items);
   const themeItem = findItem(catalogItems, user?.equippedTheme);
   const feltStyle = themeItem
@@ -214,6 +299,9 @@ export function TablePage() {
     }
   }, [activeTable?.serverNow]);
 
+  const viewer = activeTable?.viewer ?? null;
+  const viewerId = viewer?.playerId ?? user?.id ?? null;
+  const me = activeTable?.players.find((p) => p.id === viewerId) ?? null;
   useEffect(() => {
     if (!activeTable) {
       prevTableRef.current = null;
@@ -271,7 +359,7 @@ export function TablePage() {
         pushFx(
           prevBets.map(([playerId, amount], idx) => {
             const player = activeTable.players.find((p) => p.id === playerId);
-            const from = player ? betPoint(seatPoint(player.seatIndex, maxPlayers, isMobile)) : center;
+            const from = player ? betPoint(playerSeatPoint(activeTable.players, player, viewerId, maxPlayers, isMobile, compactLandscape), compactLandscape) : center;
             return { from, to: center, amount, delay: 280 + idx * 50, duration: 560 };
           }),
         );
@@ -293,7 +381,7 @@ export function TablePage() {
       pushFx(
         Array.from(winnerAmounts.entries()).map(([winnerId, amount]) => {
           const winner = activeTable.players.find((p) => p.id === winnerId);
-          const to = winner ? seatPoint(winner.seatIndex, maxPlayers, isMobile) : center;
+          const to = winner ? playerSeatPoint(activeTable.players, winner, viewerId, maxPlayers, isMobile, compactLandscape) : center;
           return { from: center, to, amount: Math.max(1, Math.round(amount)), delay: baseDelay, duration: 760 };
         }),
       );
@@ -306,8 +394,14 @@ export function TablePage() {
       for (const player of activeTable.players) {
         const oldBet = prev.bets[player.id] ?? 0;
         if (player.currentBet > oldBet) {
-          const from = seatPoint(player.seatIndex, maxPlayers, isMobile);
-          arrivals.push({ from, to: betPoint(from), amount: player.currentBet, delay: 0, duration: 540 });
+          const from = playerSeatPoint(activeTable.players, player, viewerId, maxPlayers, isMobile, compactLandscape);
+          arrivals.push({
+            from,
+            to: betPoint(from, compactLandscape),
+            amount: player.currentBet,
+            delay: 0,
+            duration: 540,
+          });
         }
       }
       if (arrivals.length > 0) {
@@ -315,7 +409,7 @@ export function TablePage() {
         playChipDropSound(Math.min(4, arrivals.length + 1), 0, 0.95);
       }
     }
-  }, [activeTable, isMobile]);
+  }, [activeTable, isMobile, compactLandscape, viewerId]);
 
   const canSpectateRoom = !!roomInfo && roomInfo.kind === 'cash' && !roomInfo.isPrivate;
 
@@ -350,9 +444,6 @@ export function TablePage() {
     }
   }, [turnKey]);
 
-  const viewer = activeTable?.viewer ?? null;
-  const viewerId = viewer?.playerId ?? user?.id ?? null;
-  const me = activeTable?.players.find((p) => p.id === viewerId) ?? null;
   const spectating = activeTable?.spectating ?? false;
   const isHost = !!activeTable && !activeTable.spectating && user?.id === activeTable.hostId;
   const isTournament = activeTable?.kind === 'tournament';
@@ -603,9 +694,9 @@ export function TablePage() {
     '未知玩家';
 
   return (
-    <div className="flex min-h-screen flex-col">
-      <header className="sticky top-0 z-40 border-b border-[var(--line)] bg-[rgba(8,19,15,0.9)] backdrop-blur">
-        <div className="mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:min-h-[54px]">
+    <div className={`game-page table-page flex min-h-screen flex-col${compactLandscape ? ' game-landscape' : ''}`}>
+      <header className="game-header sticky top-0 z-40 border-b border-[var(--line)] bg-[rgba(8,19,15,0.9)] backdrop-blur">
+        <div className="game-header-inner mx-auto flex max-w-[1440px] flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 sm:min-h-[54px]">
           <button
             type="button"
             className="btn btn-ghost btn-sm"
@@ -616,8 +707,8 @@ export function TablePage() {
           >
             {isTournament ? '← 返回赛事' : '← 返回大厅'}
           </button>
-          <div className="flex min-w-0 items-center gap-2">
-            <span className="max-w-[160px] truncate text-sm font-semibold text-[var(--text-0)] sm:max-w-[260px] sm:text-base">
+          <div className="game-title flex min-w-0 items-center gap-2">
+            <span className="game-room-name max-w-[160px] truncate text-sm font-semibold text-[var(--text-0)] sm:max-w-[260px] sm:text-base">
               {activeTable.roomName}
             </span>
             <span className="badge badge-gold font-mono tracking-wider">#{activeTable.roomId}</span>
@@ -642,7 +733,7 @@ export function TablePage() {
               <span>· 升级倒计时 {nextBlindSec}s</span>
             )}
           </div>
-          <div className="ml-auto flex flex-wrap items-center gap-1.5">
+          <div className="game-header-actions ml-auto flex flex-wrap items-center gap-1.5">
             <button
               type="button"
               className={`btn btn-sm ${use3D ? 'btn-gold-fill' : 'btn-ghost'}`}
@@ -669,7 +760,7 @@ export function TablePage() {
             )}
             <button
               type="button"
-              className="btn btn-ghost btn-sm"
+              className="btn btn-ghost btn-sm landscape-hide"
               onClick={toggleSound}
               title="切换发牌、筹码与收池音效"
               aria-pressed={!soundMuted}
@@ -678,7 +769,7 @@ export function TablePage() {
               音效{soundMuted ? '关' : '开'}
             </button>
             {!isTournament && !spectating && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={copyInvite}>
+              <button type="button" className="btn btn-ghost btn-sm landscape-hide" onClick={copyInvite}>
                 复制邀请链接
               </button>
             )}
@@ -717,8 +808,8 @@ export function TablePage() {
         </div>
       </header>
 
-      <div className="mx-auto flex w-full max-w-[1440px] flex-1 gap-3 px-2 py-3 sm:px-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-3">
+      <div className="game-body mx-auto flex w-full max-w-[1440px] flex-1 gap-3 px-2 py-3 sm:px-3">
+        <div className="game-body-col flex min-w-0 flex-1 flex-col gap-3">
           {!connected && (
             <div className="flex items-center gap-2 rounded-xl border border-[rgba(212,168,83,0.45)] bg-[var(--gold-soft)] px-4 py-2 text-sm text-[#f0d9a6]">
               <span className="inline-block h-2 w-2 shrink-0 animate-pulse rounded-full bg-[var(--gold)]" />
@@ -742,7 +833,7 @@ export function TablePage() {
             </div>
           )}
 
-          <div className="table-stage relative mx-auto w-full max-w-[1320px] select-none">
+          <div className="table-stage game-stage relative mx-auto w-full max-w-[1320px] select-none">
             {use3D ? (
               <>
                 <div className="absolute inset-0 overflow-hidden rounded-[28px]">
@@ -757,6 +848,7 @@ export function TablePage() {
                       state={activeTable}
                       felt={feltColors.felt}
                       feltDark={feltColors.feltDark}
+                      landscape={compactLandscape}
                       onFallback={handle3DFallback}
                     />
                   </Suspense>
@@ -795,7 +887,7 @@ export function TablePage() {
             ) : (
             <div className="felt-rail absolute inset-x-[4%] inset-y-[12%] sm:inset-x-[2%] sm:inset-y-[4%]">
               <div className="felt h-full w-full" style={feltStyle}>
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-2 text-center sm:px-6">
+                <div className="felt-center pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-2 text-center sm:px-6">
                   {activeTable.phase === 'waiting' ? (
                     <>
                       <span className="logo-mark !h-10 !w-10 !text-xl opacity-80">♠</span>
@@ -824,12 +916,12 @@ export function TablePage() {
                             <PlayingCard
                               key={`${activeTable.handNumber}-${i}-${activeTable.communityCards[i]}`}
                               card={activeTable.communityCards[i]}
-                              size="md"
+                              size={compactLandscape ? 'lg' : 'md'}
                               animate
                             />
                           ) : (
-                            <span key={`slot-${i}`} className="hidden sm:inline-flex">
-                              <PlayingCard card={null} size="md" />
+                            <span key={`slot-${i}`} className="community-empty hidden sm:inline-flex">
+                              <PlayingCard card={null} size={compactLandscape ? 'lg' : 'md'} />
                             </span>
                           ),
                         )}
@@ -855,7 +947,7 @@ export function TablePage() {
                         </div>
                       </div>
                       {activeTable.currentBet > 0 && activeTable.phase !== 'showdown' && (
-                        <div className="text-[11px] text-[rgba(207,227,215,0.85)]">
+                        <div className="felt-bet-line text-[11px] text-[rgba(207,227,215,0.85)]">
                           当前下注 {formatChips(activeTable.currentBet)} · 最小加注{' '}
                           {formatChips(activeTable.minRaise)}
                         </div>
@@ -867,14 +959,40 @@ export function TablePage() {
             </div>
             )}
 
+            {compactLandscape && (viewerCards[0] || viewerCards[1]) && (
+              <div
+                className={`stage-hero-hand table-stage-hero${me?.folded ? ' opacity-55' : ''}`}
+                data-testid="table-stage-my-cards"
+              >
+                <div className="flex items-center gap-1.5">
+                  {[0, 1].map((i) =>
+                    viewerCards[i] ? (
+                      <PlayingCard
+                        key={`${activeTable.handNumber}-hero-${i}-${viewerCards[i]}`}
+                        card={viewerCards[i]}
+                        size="xl"
+                        animate
+                        className="stage-hero-card"
+                      />
+                    ) : null,
+                  )}
+                </div>
+                {(viewer?.bestHandLabel || me?.handLabel) && (
+                  <span className="badge badge-gold">
+                    {viewer?.bestHandLabel || me?.handLabel}
+                  </span>
+                )}
+              </div>
+            )}
+
             {Array.from({ length: activeTable.maxPlayers }, (_, i) => i)
               .filter((i) => !occupiedSeats.has(i))
               .map((i) => {
-                const pos = seatPoint(i, activeTable.maxPlayers, isMobile);
+                const pos = seatPoint(i, activeTable.maxPlayers, isMobile, compactLandscape);
                 return (
                   <div
                     key={`empty-${i}`}
-                    className="absolute hidden h-9 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-dashed border-[rgba(212,168,83,0.2)] text-[10px] text-[rgba(210,230,220,0.4)] sm:flex"
+                    className="empty-seat absolute hidden h-9 w-16 -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full border border-dashed border-[rgba(212,168,83,0.2)] text-[10px] text-[rgba(210,230,220,0.4)] sm:flex"
                     style={{ left: `${pos.x}%`, top: `${pos.y}%` }}
                   >
                     空位
@@ -883,7 +1001,7 @@ export function TablePage() {
               })}
 
             {activeTable.players.map((p) => {
-              const pos = seatPoint(p.seatIndex, activeTable.maxPlayers, isMobile);
+              const pos = playerSeatPoint(activeTable.players, p, viewerId, activeTable.maxPlayers, isMobile, compactLandscape);
               const isTurn = activeTable.currentTurnPlayerId === p.id && isActivePhase;
               return (
                 <Seat
@@ -908,7 +1026,10 @@ export function TablePage() {
               activeTable.players
                 .filter((p) => p.currentBet > 0)
                 .map((p) => {
-                  const pos = betPoint(seatPoint(p.seatIndex, activeTable.maxPlayers, isMobile));
+                  const pos = betPoint(
+                    playerSeatPoint(activeTable.players, p, viewerId, activeTable.maxPlayers, isMobile, compactLandscape),
+                    compactLandscape,
+                  );
                   return (
                     <div
                       key={`bet-${p.id}-${activeTable.handNumber}-${activeTable.phase}-${p.currentBet}`}
@@ -1082,8 +1203,8 @@ export function TablePage() {
             </div>
           )}
 
-          <div className={`panel p-3 sm:p-4 ${spectating ? 'hidden' : ''}`}>
-            <div className="flex flex-wrap items-center gap-3">
+          <div className={`table-control-panel panel p-3 sm:p-4 ${spectating ? 'hidden' : ''}`}>
+            <div className="game-info-row flex flex-wrap items-center gap-3">
               <div className="flex items-center gap-2.5">
                 <div className={`flex items-center gap-1.5 ${me?.folded ? 'opacity-50' : ''}`}>
                   {[0, 1].map((i) => (
@@ -1163,10 +1284,11 @@ export function TablePage() {
               </div>
             </div>
 
-            <div className="divider my-3" />
+            <div className="divider game-panel-divider my-3" />
 
+            <div className="game-action-area table-action-area">
             {activeTable.phase === 'waiting' ? (
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="table-action-row flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-[var(--text-2)]">
                   {me
                     ? '至少需要 2 名有筹码的玩家入座后开始牌局。'
@@ -1184,7 +1306,7 @@ export function TablePage() {
                 )}
               </div>
             ) : activeTable.phase === 'showdown' ? (
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="table-action-row flex flex-wrap items-center justify-between gap-2">
                 <div className="text-xs text-[var(--text-2)]">
                   {activeTable.autoNextAt
                     ? `${autoNextSec} 秒后自动开始下一手，也可提前开始。`
@@ -1202,8 +1324,8 @@ export function TablePage() {
                 )}
               </div>
             ) : activeTable.yourTurn && aa ? (
-              <div className="flex flex-col gap-3 xl:flex-row xl:items-center">
-                <div className="flex gap-2">
+              <div className="table-turn-row flex flex-col gap-3 xl:flex-row xl:items-center">
+                <div className="table-main-buttons flex gap-2">
                   <button
                     type="button"
                     className="btn btn-danger btn-lg min-w-[100px] flex-1 xl:flex-none"
@@ -1248,8 +1370,8 @@ export function TablePage() {
                 </div>
 
                 {aa.raise && (
-                  <div className="min-w-0 flex-1 rounded-xl border border-white/[0.06] bg-black/20 p-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="table-raise-box min-w-0 flex-1 rounded-xl border border-white/[0.06] bg-black/20 p-3">
+                    <div className="table-raise-top flex flex-wrap items-center justify-between gap-2">
                       <span className="text-xs text-[var(--text-1)]">
                         加注至（目标总下注额）
                       </span>
@@ -1280,7 +1402,7 @@ export function TablePage() {
                         </button>
                       </div>
                     </div>
-                    <div className="mt-2.5 flex flex-wrap items-center gap-2 sm:gap-3">
+                    <div className="table-raise-bottom mt-2.5 flex flex-wrap items-center gap-2 sm:gap-3">
                       <input
                         type="range"
                         className="slider min-w-[120px] flex-1"
@@ -1312,7 +1434,7 @@ export function TablePage() {
                         ))}
                       </div>
                     </div>
-                    <div className="mt-1.5 text-[11px] text-[var(--text-2)]">
+                    <div className="table-raise-hint mt-1.5 text-[11px] text-[var(--text-2)]">
                       范围 {formatChips(aa.minRaiseTo)} ~ {formatChips(aa.maxRaiseTo)}，不足最小加注仅可按全下处理。
                     </div>
                   </div>
@@ -1326,6 +1448,7 @@ export function TablePage() {
                 )}
               </div>
             )}
+            </div>
           </div>
         </div>
 

@@ -12,6 +12,7 @@ import {
   roundedRect,
 } from '../lib/tableTextures3d';
 import type { DealerAction } from './DealerFigure';
+import { cartoonAvatarTexture } from '../lib/cartoonAvatars3d';
 import dealerIdleUrl from '../assets/dealer-idle.webp';
 import dealerDealUrl from '../assets/dealer-deal.webp';
 
@@ -22,6 +23,7 @@ interface BlackjackTable3DProps {
   dealerAction: DealerAction;
   onFallback: (reason: string) => void;
   compact?: boolean;
+  landscape?: boolean;
 }
 
 interface DealAnim {
@@ -42,8 +44,8 @@ const CARD_H = 0.504;
 const CARD_Y = 0.108;
 const DEALER_SCALE = 1.04;
 const PLAYER_SCALE = 0.58;
-const DEALER_SCALE_COMPACT = 1.16;
-const PLAYER_SCALE_COMPACT = 0.78;
+const DEALER_SCALE_COMPACT = 1.3;
+const PLAYER_SCALE_COMPACT = 0.9;
 const CHIP_R = 0.095;
 const CHIP_H = 0.026;
 const CHIP_Y_STEP = 0.028;
@@ -62,6 +64,51 @@ const CAM_DIST_HOME = 3.82;
 const CAM_LOOK_COMPACT = new THREE.Vector3(0, 0.52, -0.12);
 const CAM_DIR_COMPACT = new THREE.Vector3(0, 1.9, 3.15).normalize();
 const CAM_DIST_COMPACT = 4.75;
+const CAM_LOOK_LANDSCAPE = new THREE.Vector3(0, 0.45, -0.14);
+const CAM_DIR_LANDSCAPE = new THREE.Vector3(0, 1.75, 3.25).normalize();
+const CAM_DIST_LANDSCAPE = 3.5;
+const LANDSCAPE_SEAT_SLOTS: Record<number, Array<{ x: number; z: number }>> = {
+  1: [{ x: 0, z: 0.62 }],
+  2: [
+    { x: 0, z: 0.62 },
+    { x: -1.28, z: -0.05 },
+  ],
+  3: [
+    { x: 0, z: 0.62 },
+    { x: -1.36, z: -0.08 },
+    { x: 1.36, z: -0.08 },
+  ],
+  4: [
+    { x: 0, z: 0.62 },
+    { x: -1.36, z: -0.38 },
+    { x: 1.36, z: -0.38 },
+    { x: -1.26, z: 0.58 },
+  ],
+  5: [
+    { x: 0, z: 0.62 },
+    { x: -1.36, z: -0.38 },
+    { x: 1.36, z: -0.38 },
+    { x: -1.26, z: 0.58 },
+    { x: 1.26, z: 0.58 },
+  ],
+  6: [
+    { x: 0, z: 0.62 },
+    { x: -1.36, z: -0.42 },
+    { x: 1.36, z: -0.42 },
+    { x: -1.5, z: 0.1 },
+    { x: 1.5, z: 0.1 },
+    { x: 1.2, z: 0.6 },
+  ],
+  7: [
+    { x: 0, z: 0.62 },
+    { x: -1.36, z: -0.42 },
+    { x: 1.36, z: -0.42 },
+    { x: -1.5, z: 0.1 },
+    { x: 1.5, z: 0.1 },
+    { x: -1.2, z: 0.6 },
+    { x: 1.2, z: 0.6 },
+  ],
+};
 
 function gameLabelTexture(): THREE.CanvasTexture {
   const W = 1024;
@@ -201,6 +248,7 @@ export default function BlackjackTable3D({
   dealerAction,
   onFallback,
   compact = false,
+  landscape = false,
 }: BlackjackTable3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const onFallbackRef = useRef(onFallback);
@@ -248,11 +296,13 @@ export default function BlackjackTable3D({
   }, [dealerAction]);
 
   const compactRef = useRef(compact);
+  const landscapeRef = useRef(landscape);
   const resizeRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     compactRef.current = compact;
+    landscapeRef.current = landscape;
     resizeRef.current?.();
-  }, [compact]);
+  }, [compact, landscape]);
 
   // Initialize scene once.
   useEffect(() => {
@@ -530,13 +580,17 @@ export default function BlackjackTable3D({
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
       const isCompact = compactRef.current;
-      const look = isCompact ? CAM_LOOK_COMPACT : CAM_LOOK;
-      const dir = isCompact ? CAM_DIR_COMPACT : CAM_DIR_HOME;
+      const isLandscape = landscapeRef.current && camera.aspect > 1.35;
+      const look = isLandscape ? CAM_LOOK_LANDSCAPE : isCompact ? CAM_LOOK_COMPACT : CAM_LOOK;
+      const dir = isLandscape ? CAM_DIR_LANDSCAPE : isCompact ? CAM_DIR_COMPACT : CAM_DIR_HOME;
       camLook.copy(look);
       camDir.copy(dir);
       const tanHalf = Math.tan((camera.fov * Math.PI) / 360);
       const needWidth = 1.72 / (tanHalf * Math.max(0.45, camera.aspect));
-      camDist = Math.max(isCompact ? CAM_DIST_COMPACT : CAM_DIST_HOME, needWidth);
+      camDist = Math.max(
+        isLandscape ? CAM_DIST_LANDSCAPE : isCompact ? CAM_DIST_COMPACT : CAM_DIST_HOME,
+        needWidth,
+      );
       if (sceneRef.current) {
         sceneRef.current.camDist = camDist;
         sceneRef.current.camLook.copy(camLook);
@@ -626,6 +680,7 @@ export default function BlackjackTable3D({
       ctx.dealerDeal.position.y = DEALER_BASE_Y + breathe + 0.012;
       ctx.dealerGroup.position.z = DEALER_Z + lean;
       ctx.dealerGroup.scale.setScalar(1 + scalePulse + Math.sin(t * 1.1) * 0.0035);
+      ctx.dealerTag.visible = !landscapeRef.current;
       ctx.dealerLight.intensity = glow;
 
       for (let i = ctx.dealAnims.length - 1; i >= 0; i -= 1) {
@@ -794,15 +849,40 @@ export default function BlackjackTable3D({
     });
 
     // Player cards.
-    const playerScale = compact ? PLAYER_SCALE_COMPACT : PLAYER_SCALE;
-    const seatCount = Math.max(2, state.maxPlayers);
+    const seatedPlayers = state.players
+      .filter((p) => p.seatIndex >= 0 && p.seatIndex < MAX_SEATS)
+      .sort((a, b) => a.seatIndex - b.seatIndex);
+    const seatedCount = Math.max(1, seatedPlayers.length);
+    const seatOrder = new Map(seatedPlayers.map((p, i) => [p.id, i]));
+    const landSlots = LANDSCAPE_SEAT_SLOTS[Math.min(7, Math.max(1, seatedCount))];
+    const landAssign = seatedPlayers.map((_, i) => i);
+    const viewerSeatOrder = state.viewer
+      ? seatedPlayers.findIndex((p) => p.id === state.viewer?.playerId)
+      : -1;
+    if (viewerSeatOrder >= 0) {
+      let centerSlot = 0;
+      for (let i = 1; i < landSlots.length; i += 1) {
+        if (Math.abs(landSlots[i].x) < Math.abs(landSlots[centerSlot].x)) centerSlot = i;
+      }
+      [landAssign[viewerSeatOrder], landAssign[centerSlot]] = [
+        landAssign[centerSlot],
+        landAssign[viewerSeatOrder],
+      ];
+    }
+    const seatWorld = (p: ClientBlackjackState['players'][number]): { x: number; z: number } => {
+      const idx = seatOrder.get(p.id) ?? Math.max(0, p.seatIndex);
+      if (landscape) return landSlots[landAssign[idx] % landSlots.length];
+      return seatPosition(idx, state.maxPlayers, seatedCount);
+    };
+    const playerScale = landscape ? 0.62 : compact ? PLAYER_SCALE_COMPACT : PLAYER_SCALE;
     for (const p of state.players) {
       if (p.seatIndex < 0 || p.seatIndex >= MAX_SEATS) continue;
-      const pos = seatPosition(p.seatIndex, state.maxPlayers, seatCount);
+      const pos = seatWorld(p);
       const showCards = state.phase !== 'waiting' && state.phase !== 'betting';
-      const baseX = pos.x * (compact ? 0.84 : 0.86);
-      const baseZ = pos.z * (compact ? 0.64 : 0.8);
+      const baseX = pos.x * (landscape ? 0.92 : compact ? 0.84 : 0.86);
+      const baseZ = pos.z * (landscape ? 0.86 : compact ? 0.64 : 0.8);
       const handCount = p.hands.length;
+      const hideOwnCards = landscape && state.viewer?.playerId === p.id;
       p.hands.forEach((hand, hi) => {
         if (hi >= MAX_HANDS) return;
         if (!showCards) return;
@@ -813,12 +893,18 @@ export default function BlackjackTable3D({
         hand.cards.slice(0, len).forEach((card, ci) => {
           const mesh = ctx.playerCardMeshes[p.seatIndex][hi][ci];
           if (!mesh) return;
+          const key = `p:${p.seatIndex}:${hi}:${ci}`;
+          nextMap.set(key, card);
+          if (hideOwnCards) {
+            mesh.visible = false;
+            const ai = nextAnims.findIndex((a) => a.mesh === mesh);
+            if (ai >= 0) nextAnims.splice(ai, 1);
+            return;
+          }
           const x = baseX + handShift + (ci - (len - 1) / 2) * step;
           const target = new THREE.Vector3(x, CARD_Y + 0.004 + ci * 0.0022 + hi * 0.01, baseZ);
           const rotZ = (ci - (len - 1) / 2) * (compact ? 0.018 : 0.028);
-          const key = `p:${p.seatIndex}:${hi}:${ci}`;
           scheduleDeal(mesh, key, card, false, target, rotZ, playerScale, 70 + ci * 55 + hi * 40);
-          nextMap.set(key, card);
         });
       });
     }
@@ -845,7 +931,7 @@ export default function BlackjackTable3D({
 
     for (const p of state.players) {
       if (p.seatIndex < 0 || p.seatIndex >= MAX_SEATS) continue;
-      const pos = seatPosition(p.seatIndex, state.maxPlayers, seatCount);
+      const pos = seatWorld(p);
       const isTurn =
         state.phase === 'player_turns' && state.currentTurnPlayerId === p.id;
       const shadow = new THREE.Mesh(ctx.shadowGeo, ctx.shadowMat);
@@ -864,13 +950,38 @@ export default function BlackjackTable3D({
       trim.scale.set(1, 1.1, 1);
       seatGroup.add(trim);
 
-      const labelTex = playerLabelTexture(p, state.phase, isTurn);
-      const sprite = new THREE.Sprite(
-        new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false }),
-      );
-      sprite.position.set(pos.x, compact ? 0.22 : 0.24, pos.z + (compact ? 0.32 : 0.22));
-      sprite.scale.set(compact ? 0.42 : 0.46, compact ? 0.16 : 0.176, 1);
-      seatGroup.add(sprite);
+      const hideOwnSeat = landscape && state.viewer?.playerId === p.id;
+      if (!hideOwnSeat) {
+        const avatarSize = landscape ? 0.42 : compact ? 0.5 : 0.62;
+        const avatarTex = getTexture(
+          `avatar:${p.avatar}:${isTurn ? 1 : 0}`,
+          () => cartoonAvatarTexture(p.avatar, isTurn),
+        );
+        const avatarSprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: avatarTex, transparent: true, depthWrite: false }),
+        );
+        avatarSprite.position.set(
+          pos.x * (landscape ? 0.98 : compact ? 0.94 : 0.96),
+          avatarSize * 0.5 + 0.12,
+          pos.z + (landscape ? 0.08 : compact ? 0.16 : 0.12),
+        );
+        avatarSprite.scale.set(avatarSize, avatarSize, 1);
+        avatarSprite.renderOrder = 6;
+        seatGroup.add(avatarSprite);
+
+        const labelTex = playerLabelTexture(p, state.phase, isTurn);
+        const sprite = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthWrite: false }),
+        );
+        sprite.position.set(pos.x, 0.2, pos.z + (landscape ? 0.2 : compact ? 0.34 : 0.28));
+        sprite.scale.set(
+          landscape ? 0.4 : compact ? 0.44 : 0.48,
+          landscape ? 0.154 : compact ? 0.168 : 0.184,
+          1,
+        );
+        sprite.renderOrder = 7;
+        seatGroup.add(sprite);
+      }
 
       if (p.bet > 0) {
         const groups = breakdownChips(p.bet, 3);
@@ -900,7 +1011,7 @@ export default function BlackjackTable3D({
         });
       }
     }
-  }, [state, felt, feltDark, compact]);
+  }, [state, felt, feltDark, compact, landscape]);
 
   return (
     <div

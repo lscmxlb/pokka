@@ -1,7 +1,7 @@
 import type { ClientPlayer } from '@poker/protocol';
 import { formatChips } from '../lib/format';
 import { findItem, itemColor, useCatalogStore } from '../store/catalog';
-import { Avatar } from './Avatar';
+import { CartoonAvatar } from './CartoonAvatar';
 import { PlayingCard } from './PlayingCard';
 
 function CountdownRing({ remainingMs, totalMs }: { remainingMs: number; totalMs: number }) {
@@ -89,17 +89,17 @@ export function Seat({
 
   return (
     <div
-      className="absolute z-10 w-[96px] -translate-x-1/2 -translate-y-1/2 sm:w-[122px]"
+      className={`seat-root ${isSelf ? 'seat-self' : ''} absolute z-10 w-[96px] -translate-x-1/2 -translate-y-1/2 sm:w-[122px]`}
       style={{ left: `clamp(48px, ${x}%, calc(100% - 48px))`, top: `${y}%` }}
     >
       <div
-        className={`relative flex flex-col items-center rounded-xl px-1.5 py-1.5 transition-all duration-200 ${
+        className={`seat-card relative flex flex-col items-center rounded-xl px-1.5 py-1.5 transition-all duration-200 ${
           isSelf ? 'bg-black/35 ring-1 ring-[rgba(212,168,83,0.3)]' : 'bg-black/20'
         } ${isTurn ? 'seat-active' : ''} ${isWinner ? 'winner-glow' : ''} ${
           folded || waitingNextHand ? 'opacity-65' : ''
         } ${folded && !waitingNextHand ? 'grayscale' : ''}`}
       >
-        <div className="mb-1 flex h-[38px] items-center justify-center gap-1 sm:h-[40px]">
+        <div className="seat-cards mb-1 flex h-[38px] items-center justify-center gap-1 sm:h-[40px]">
           {cardsVisible ? (
             player.holeCards!.map((c, i) => <PlayingCard key={i} card={c} size="xs" />)
           ) : showFaceDown ? (
@@ -110,13 +110,13 @@ export function Seat({
           ) : null}
         </div>
 
-        <div className="relative">
-          <Avatar
+        <div className="seat-avatar relative">
+          <CartoonAvatar
             avatar={player.avatar}
-            size="md"
+            size={52}
             active={isTurn}
             frame={frameItem}
-            className={isTurn ? 'ring-2 ring-[var(--gold)] ring-offset-2 ring-offset-[#0b1a14]' : ''}
+            className={isTurn ? 'seat-avatar-active' : ''}
           />
           {isTurn && deadline && (
             <CountdownRing remainingMs={remainingMs} totalMs={turnTimeoutSec * 1000} />
@@ -133,25 +133,25 @@ export function Seat({
 
         {titleItem && (
           <div
-            className="mt-1 max-w-full truncate rounded-full border px-1.5 py-[1px] text-[9px] font-semibold leading-4"
+            className="seat-title mt-1 max-w-full truncate rounded-full border px-1.5 py-[1px] text-[9px] font-semibold leading-4"
             style={{ color: titleColor, borderColor: `${titleColor}66`, backgroundColor: `${titleColor}1f` }}
             title={titleItem.name}
           >
             {titleItem.name}
           </div>
         )}
-        <div className="mt-1 flex max-w-full items-center justify-center gap-1 text-[11px] font-medium text-[var(--text-0)] sm:text-xs">
+        <div className="seat-name mt-1 flex max-w-full items-center justify-center gap-1 text-[11px] font-medium text-[var(--text-0)] sm:text-xs">
           <span className="truncate">{player.name}</span>
           {player.isBot && (
             <span className="badge badge-purple !px-1.5 !py-0 !text-[9px] !leading-4">电脑</span>
           )}
           {isSelf ? <span className="shrink-0">（我）</span> : null}
         </div>
-        <div className="text-[11px] font-semibold tabular-nums text-[#f0d9a6] sm:text-xs">
+        <div className="seat-stack text-[11px] font-semibold tabular-nums text-[#f0d9a6] sm:text-xs">
           ◉ {formatChips(player.stack)}
         </div>
 
-        <div className="mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-0.5">
+        <div className="seat-badges mt-1 flex min-h-[16px] flex-wrap items-center justify-center gap-0.5">
           {player.isSmallBlind && (
             <span className="badge badge-gold !px-1.5 !py-0 !text-[9px] !leading-4">小盲</span>
           )}
@@ -177,7 +177,7 @@ export function Seat({
 
         {player.lastActionLabel && phase !== 'showdown' && (
           <div
-            className="mt-1 max-w-full truncate rounded-md border border-white/10 bg-black/45 px-1.5 py-0.5 text-[10px] text-[var(--text-1)]"
+            className="seat-action mt-1 max-w-full truncate rounded-md border border-white/10 bg-black/45 px-1.5 py-0.5 text-[10px] text-[var(--text-1)]"
             title={player.lastActionLabel}
           >
             {player.lastActionLabel}
@@ -185,7 +185,7 @@ export function Seat({
         )}
 
         {isWinner && wonAmount > 0 && (
-          <div className="badge badge-green mt-1 font-semibold">+{formatChips(wonAmount)}</div>
+          <div className="seat-winner badge badge-green mt-1 font-semibold">+{formatChips(wonAmount)}</div>
         )}
       </div>
     </div>

@@ -1,7 +1,7 @@
 import { cardRank, cardSuit, isRedCard } from '../lib/format';
 import { cardPips, FACE_RANK_NAME, isFaceRank } from '../lib/cards';
 
-export type CardSize = 'xs' | 'sm' | 'md' | 'lg';
+export type CardSize = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 
 function CardFace({ card }: { card: string }) {
   const rank = cardRank(card);
