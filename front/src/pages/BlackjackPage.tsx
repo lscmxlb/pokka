@@ -88,10 +88,10 @@ function bjSeatPoint(index: number, count: number, mobile: boolean): { x: number
   const angle = 172 - (164 * index) / (total - 1);
   const rad = (angle * Math.PI) / 180;
   const rx = mobile ? 38 : 43;
-  const ry = mobile ? 25 : 23;
+  const ry = mobile ? 18 : 20;
   return {
     x: 50 + rx * Math.cos(rad),
-    y: 66 + ry * Math.sin(rad),
+    y: (mobile ? 74 : 73) + ry * Math.sin(rad),
   };
 }
 

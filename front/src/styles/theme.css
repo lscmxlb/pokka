@@ -917,11 +917,12 @@ input[type="range"].slider::-moz-range-thumb {
 }
 .bj-felt-wrap {
   position: absolute;
-  inset: 15% 6% 14% 6%;
+  z-index: 8;
+  inset: 30% 6% 6% 6%;
 }
 @media (max-width: 767px) {
   .bj-felt-wrap {
-    inset: 13% 2% 12% 2%;
+    inset: 30% 2% 7% 2%;
   }
 }
 .bj-felt {
@@ -1019,21 +1020,18 @@ input[type="range"].slider::-moz-range-thumb {
 }
 .bj-dealer {
   position: absolute;
-  z-index: 12;
+  z-index: 5;
   left: 50%;
-  top: 6px;
-  width: min(32vw, 196px);
+  top: 0;
+  height: 31%;
+  width: auto;
+  aspect-ratio: 800 / 1008;
   transform: translateX(-50%);
   pointer-events: none;
   filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.45));
 }
-@media (max-width: 767px) {
-  .bj-dealer {
-    width: 112px;
-  }
-}
 .bj-dealer-compact {
-  width: 106px;
+  height: 24%;
 }
 .bj-dealer-glow {
   position: absolute;
@@ -1046,7 +1044,7 @@ input[type="range"].slider::-moz-range-thumb {
 .bj-dealer-photo {
   position: relative;
   width: 100%;
-  aspect-ratio: 800 / 1008;
+  height: 100%;
   filter: drop-shadow(0 14px 24px rgba(0, 0, 0, 0.5));
 }
 .bj-dealer-img {
@@ -1121,7 +1119,7 @@ input[type="range"].slider::-moz-range-thumb {
 .bj-dealer-label {
   position: absolute;
   left: 50%;
-  bottom: -6px;
+  bottom: 5%;
   transform: translateX(-50%);
   display: inline-flex;
   align-items: center;
@@ -1148,7 +1146,7 @@ input[type="range"].slider::-moz-range-thumb {
   position: absolute;
   z-index: 14;
   left: 50%;
-  top: 30%;
+  top: 37%;
   transform: translate(-50%, -50%);
   display: flex;
   align-items: center;
@@ -1156,7 +1154,7 @@ input[type="range"].slider::-moz-range-thumb {
 }
 @media (max-width: 767px) {
   .bj-dealer-cards {
-    top: 30%;
+    top: 37%;
     gap: 4px;
   }
 }
