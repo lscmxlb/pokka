@@ -297,6 +297,25 @@ export class PointsService {
     });
   }
 
+  async awardBlackjackResultTx(
+    client: PoolClient,
+    input: { roundId: string; userId: string; deltaChips: number },
+  ): Promise<ApplyPointsResult | null> {
+    if (!Number.isFinite(input.deltaChips) || input.deltaChips === 0) return null;
+    const delta = computeHandPoints(input.deltaChips, this.rules);
+    if (delta === 0) return null;
+    const sign = delta > 0 ? '+' : '';
+    const note = `21点结算净${input.deltaChips > 0 ? '赢' : '输'} ${Math.abs(input.deltaChips)} 筹码（${sign}${delta} 积分）`;
+    return this.applyDeltaTx(client, {
+      userId: input.userId,
+      delta,
+      reason: 'hand_result',
+      refId: `bj:${input.roundId}`,
+      note,
+      clampAtZero: true,
+    });
+  }
+
   async adjustPoints(input: {
     operatorId: string;
     userId: string;

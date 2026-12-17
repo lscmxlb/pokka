@@ -299,3 +299,36 @@ ALTER TABLE hands ADD COLUMN IF NOT EXISTS share_token TEXT;
 ALTER TABLE hands ADD COLUMN IF NOT EXISTS shared_by TEXT;
 ALTER TABLE hands ADD COLUMN IF NOT EXISTS shared_at TIMESTAMPTZ;
 CREATE UNIQUE INDEX IF NOT EXISTS uq_hands_share_token ON hands (share_token) WHERE share_token IS NOT NULL;
+
+-- ============ v1.9: Blackjack (21点) ============
+
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS game_type TEXT NOT NULL DEFAULT 'holdem';
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS min_bet INTEGER;
+ALTER TABLE rooms ADD COLUMN IF NOT EXISTS max_bet INTEGER;
+
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'rooms_game_type_check') THEN
+    ALTER TABLE rooms ADD CONSTRAINT rooms_game_type_check CHECK (game_type IN ('holdem', 'blackjack'));
+  END IF;
+END $$;
+
+CREATE TABLE IF NOT EXISTS blackjack_rounds (
+  id BIGSERIAL PRIMARY KEY,
+  room_id TEXT NOT NULL,
+  room_name TEXT NOT NULL,
+  round_number INTEGER NOT NULL,
+  dealer_cards JSONB NOT NULL DEFAULT '[]'::jsonb,
+  players JSONB NOT NULL DEFAULT '[]'::jsonb,
+  message TEXT NOT NULL DEFAULT '',
+  played_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_blackjack_rounds_room ON blackjack_rounds (room_id, round_number);
+
+CREATE TABLE IF NOT EXISTS blackjack_round_participants (
+  round_id BIGINT NOT NULL REFERENCES blackjack_rounds(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL,
+  PRIMARY KEY (round_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_blackjack_round_participants_user
+  ON blackjack_round_participants (user_id, round_id DESC);

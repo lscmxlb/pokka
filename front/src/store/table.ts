@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import { io, type Socket } from 'socket.io-client';
 import type {
+  BlackjackActionPayload,
   ChatMessage,
+  ClientBlackjackState,
   ClientTableState,
   ClientToServerEvents,
   RoomBooking,
@@ -36,6 +38,7 @@ interface TableStore {
   connected: boolean;
   rooms: RoomSummary[];
   table: ClientTableState | null;
+  blackjack: ClientBlackjackState | null;
   chats: ChatMessage[];
   kickedNotice: string | null;
   joinInfo: JoinInfo | null;
@@ -48,7 +51,9 @@ interface TableStore {
   spectateRoom: (roomId: string) => Promise<AckResult>;
   leaveRoom: () => void;
   startHand: (roomId: string) => Promise<AckResult>;
-  sendAction: (action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number }) => Promise<AckResult>;
+  sendAction: (
+    action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number } | BlackjackActionPayload,
+  ) => Promise<AckResult>;
   rebuy: () => Promise<AckResult>;
   sendChat: (text: string) => Promise<AckResult>;
   clearKicked: () => void;
@@ -83,6 +88,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
   connected: false,
   rooms: [],
   table: null,
+  blackjack: null,
   chats: [],
   kickedNotice: null,
   joinInfo: null,
@@ -106,8 +112,9 @@ export const useTableStore = create<TableStore>((set, get) => ({
 
     socket.on('connect', () => {
       set({ connected: true });
-      const { joinInfo, spectateInfo, table } = get();
-      if (joinInfo && table && table.roomId === joinInfo.roomId) {
+      const { joinInfo, spectateInfo, table, blackjack } = get();
+      const currentRoomId = table?.roomId ?? blackjack?.roomId ?? null;
+      if (joinInfo && currentRoomId === joinInfo.roomId) {
         socket.emit(
           'table:join',
           { roomId: joinInfo.roomId, password: joinInfo.password },
@@ -115,7 +122,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
             if (!res?.ok) {
               const message = res?.error ?? '重新加入牌桌失败';
               pushToast(message, 'error', 5000);
-              set({ table: null, joinInfo: null, chats: [], kickedNotice: message });
+              set({ table: null, blackjack: null, joinInfo: null, chats: [], kickedNotice: message });
             }
           },
         );
@@ -124,7 +131,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
           if (!res?.ok) {
             const message = res?.error ?? '重新进入观战失败';
             pushToast(message, 'error', 5000);
-            set({ table: null, spectateInfo: null, chats: [], kickedNotice: message });
+            set({ table: null, blackjack: null, spectateInfo: null, chats: [], kickedNotice: message });
           }
         });
       }
@@ -133,10 +140,13 @@ export const useTableStore = create<TableStore>((set, get) => ({
     socket.on('connect_error', () => set({ connected: false }));
 
     socket.on('lobby:rooms', (payload) => set({ rooms: payload.rooms }));
-    socket.on('table:state', (payload) => set({ table: payload.state }));
+    socket.on('table:state', (payload) => {
+      if (payload.state.gameType === 'blackjack') set({ blackjack: payload.state });
+      else set({ table: payload.state });
+    });
     socket.on('table:kicked', (payload) => {
       pushToast(payload.reason, 'error', 5000);
-      set({ table: null, joinInfo: null, spectateInfo: null, chats: [], kickedNotice: payload.reason });
+      set({ table: null, blackjack: null, joinInfo: null, spectateInfo: null, chats: [], kickedNotice: payload.reason });
     });
     socket.on('table:error', (payload) => pushToast(payload.message, 'error'));
     socket.on('table:toast', (payload) => pushToast(payload.message, payload.kind));
@@ -176,6 +186,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
       connected: false,
       rooms: [],
       table: null,
+      blackjack: null,
       chats: [],
       joinInfo: null,
       spectateInfo: null,
@@ -210,7 +221,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
       password: payload.password,
     });
     if (res.ok) {
-      const prev = get().table;
+      const prev = get().table ?? get().blackjack;
       const roomChanged = !prev || prev.roomId !== payload.roomId.toUpperCase();
       set({
         joinInfo: payload,
@@ -243,7 +254,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
     if (!socket || !socket.connected) return { ok: false, error: '网络连接失败，请稍后重试' };
     const res = await emitAck(socket, 'table:spectate', { roomId: normalized });
     if (res.ok) {
-      const prev = get().table;
+      const prev = get().table ?? get().blackjack;
       const roomChanged = !prev || prev.roomId !== normalized;
       set({
         spectateInfo: normalized,
@@ -263,7 +274,7 @@ export const useTableStore = create<TableStore>((set, get) => ({
     } else if (spectateInfo) {
       pushToast('网络已断开，已退出观战', 'info');
     }
-    set({ table: null, joinInfo: null, spectateInfo: null, chats: [] });
+    set({ table: null, blackjack: null, joinInfo: null, spectateInfo: null, chats: [] });
   },
 
   startHand: async (roomId) => {

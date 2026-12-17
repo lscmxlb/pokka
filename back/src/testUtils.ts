@@ -1,5 +1,12 @@
 import { io as ioClient, type Socket } from 'socket.io-client';
-import type { ClientTableState, ChatMessage, RoomBooking, RoomSummary } from '@poker/protocol';
+import type {
+  BlackjackActionPayload,
+  ClientBlackjackState,
+  ClientTableState,
+  ChatMessage,
+  RoomBooking,
+  RoomSummary,
+} from '@poker/protocol';
 
 export function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -32,6 +39,7 @@ export interface AckResult {
 export class TestClient {
   socket: Socket;
   latestState: ClientTableState | null = null;
+  latestBlackjack: ClientBlackjackState | null = null;
   kicked: string[] = [];
   errors: string[] = [];
   toasts: Array<{ message: string; kind: string }> = [];
@@ -51,8 +59,12 @@ export class TestClient {
       forceNew: true,
       reconnection: false,
     });
-    this.socket.on('table:state', (payload: { state: ClientTableState }) => {
-      this.latestState = payload.state;
+    this.socket.on('table:state', (payload: { state: ClientTableState | ClientBlackjackState }) => {
+      if (payload.state.gameType === 'blackjack') {
+        this.latestBlackjack = payload.state;
+      } else {
+        this.latestState = payload.state;
+      }
     });
     this.socket.on('table:kicked', (payload: { reason: string }) => {
       this.kicked.push(payload.reason);
@@ -122,7 +134,9 @@ export class TestClient {
     return this.emitWithAck('table:leave', {});
   }
 
-  action(action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number }): Promise<AckResult> {
+  action(
+    action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number } | BlackjackActionPayload,
+  ): Promise<AckResult> {
     return this.emitWithAck('table:action', { action });
   }
 
@@ -137,6 +151,18 @@ export class TestClient {
   waitState(pred: (s: ClientTableState) => boolean, timeout = 6000, label = 'table state'): Promise<ClientTableState> {
     return waitUntil(
       () => (this.latestState && pred(this.latestState) ? this.latestState : null),
+      timeout,
+      label,
+    );
+  }
+
+  waitBlackjackState(
+    pred: (s: ClientBlackjackState) => boolean,
+    timeout = 8000,
+    label = 'blackjack state',
+  ): Promise<ClientBlackjackState> {
+    return waitUntil(
+      () => (this.latestBlackjack && pred(this.latestBlackjack) ? this.latestBlackjack : null),
       timeout,
       label,
     );

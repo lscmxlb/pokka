@@ -903,3 +903,280 @@ input[type="range"].slider::-moz-range-thumb {
     height: clamp(430px, 62vh, 520px);
   }
 }
+
+/* ===== Blackjack (21点) ===== */
+.bj-stage {
+  height: clamp(560px, calc(100vh - 300px), 760px);
+  min-height: 560px;
+}
+@media (max-width: 767px) {
+  .bj-stage {
+    height: clamp(520px, 72vh, 620px);
+    min-height: 520px;
+  }
+}
+.bj-felt-wrap {
+  position: absolute;
+  inset: 15% 6% 14% 6%;
+}
+@media (max-width: 767px) {
+  .bj-felt-wrap {
+    inset: 13% 2% 12% 2%;
+  }
+}
+.bj-felt {
+  position: relative;
+  height: 100%;
+  width: 100%;
+  border-radius: 48% / 42%;
+  background:
+    radial-gradient(ellipse at 50% 34%, rgba(64, 146, 112, 0.32), transparent 58%),
+    radial-gradient(ellipse at 50% 55%, var(--felt-0,#0f3b2d), var(--felt-1,#0a2a20) 78%);
+  box-shadow:
+    inset 0 0 0 2px rgba(212, 168, 83, 0.35),
+    inset 0 0 42px rgba(0, 0, 0, 0.55),
+    0 24px 60px rgba(0, 0, 0, 0.55);
+  border: 10px solid #2a1a12;
+  outline: 2px solid rgba(212, 168, 83, 0.45);
+  outline-offset: -18px;
+}
+.bj-felt::after {
+  content: '';
+  position: absolute;
+  inset: 22px;
+  border-radius: 48% / 42%;
+  border: 1px dashed rgba(212, 168, 83, 0.22);
+  pointer-events: none;
+}
+.bj-seat {
+  position: absolute;
+  z-index: 10;
+  width: 88px;
+  transform: translate(-50%, -50%);
+}
+@media (min-width: 640px) {
+  .bj-seat {
+    width: 124px;
+  }
+}
+.bj-seat-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border-radius: 12px;
+  padding: 6px 6px 7px;
+  background: rgba(0, 0, 0, 0.28);
+  transition: all 0.2s ease;
+}
+.bj-seat-card.bj-seat-self {
+  background: rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 1px rgba(212, 168, 83, 0.3);
+}
+.bj-seat-card.bj-seat-active {
+  box-shadow:
+    0 0 0 2px var(--gold),
+    0 0 22px rgba(212, 168, 83, 0.4);
+  background: rgba(10, 26, 20, 0.72);
+}
+.bj-seat-card.bj-seat-outcome-win {
+  box-shadow: 0 0 0 1px rgba(95, 191, 143, 0.65);
+}
+.bj-seat-card.bj-seat-outcome-lose,
+.bj-seat-card.bj-seat-outcome-bust {
+  opacity: 0.72;
+}
+.bj-hand-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 44px;
+}
+.bj-hand-row + .bj-hand-row {
+  margin-top: 4px;
+}
+.bj-hand-active {
+  border-radius: 8px;
+  box-shadow: 0 0 0 1.5px var(--gold);
+  padding: 1px 2px;
+}
+.bj-deal-card {
+  animation: bjCardArrive 0.38s cubic-bezier(0.18, 0.9, 0.24, 1.05) both;
+}
+@keyframes bjCardArrive {
+  0% {
+    opacity: 0;
+    transform: translate(var(--deal-x, 0px), -110px) rotate(-18deg) scale(0.72);
+  }
+  70% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0deg) scale(1);
+  }
+}
+.bj-dealer {
+  position: absolute;
+  z-index: 12;
+  left: 50%;
+  top: 0;
+  width: min(34vw, 150px);
+  transform: translateX(-50%);
+  pointer-events: none;
+  filter: drop-shadow(0 12px 20px rgba(0, 0, 0, 0.45));
+}
+@media (max-width: 767px) {
+  .bj-dealer {
+    width: 104px;
+  }
+}
+.bj-dealer-compact {
+  width: 106px;
+}
+.bj-dealer-glow {
+  position: absolute;
+  inset: 12% 0 8% 0;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(212, 168, 83, 0.32), rgba(212, 168, 83, 0.06) 55%, transparent 72%);
+  filter: blur(4px);
+  z-index: -1;
+}
+.bj-dealer-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.bj-dealer-idle .bj-dealer-svg {
+  animation: bjDealerBreathe 4.2s ease-in-out infinite;
+  transform-origin: 50% 100%;
+}
+@keyframes bjDealerBreathe {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50% { transform: translateY(-2px) scale(1.012); }
+}
+.bj-dealer-arm {
+  transform-origin: 160px 184px;
+}
+.bj-dealer-deal .bj-dealer-arm {
+  animation: bjDealSwing 0.58s cubic-bezier(0.25, 0.8, 0.3, 1) both;
+}
+@keyframes bjDealSwing {
+  0% { transform: rotate(0deg); }
+  35% { transform: rotate(-58deg) translate(-6px, 2px); }
+  70% { transform: rotate(18deg); }
+  100% { transform: rotate(0deg); }
+}
+.bj-dealer-deal .bj-dealer-glow {
+  animation: bjGlowPulse 0.6s ease-out;
+}
+.bj-dealer-reveal .bj-dealer-glow {
+  animation: bjGlowPulse 0.9s ease-out;
+  background: radial-gradient(circle, rgba(255, 226, 150, 0.55), rgba(212, 168, 83, 0.14) 55%, transparent 74%);
+}
+.bj-dealer-reveal .bj-dealer-svg {
+  animation: bjRevealPop 0.55s ease-out;
+  transform-origin: 50% 80%;
+}
+@keyframes bjRevealPop {
+  0% { transform: scale(0.97) rotate(-1.5deg); }
+  45% { transform: scale(1.04) rotate(1.2deg); }
+  100% { transform: scale(1) rotate(0); }
+}
+.bj-dealer-payout .bj-dealer-arm {
+  animation: bjPayoutWave 0.75s ease-in-out both;
+}
+@keyframes bjPayoutWave {
+  0%, 100% { transform: rotate(0); }
+  30% { transform: rotate(-28deg); }
+  60% { transform: rotate(8deg); }
+}
+.bj-dealer-payout .bj-dealer-glow {
+  animation: bjGlowPulse 0.9s ease-out;
+}
+@keyframes bjGlowPulse {
+  0% { opacity: 0.5; transform: scale(0.92); }
+  45% { opacity: 1; transform: scale(1.12); }
+  100% { opacity: 0.75; transform: scale(1); }
+}
+.bj-dealer-label {
+  position: absolute;
+  left: 50%;
+  bottom: -6px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 168, 83, 0.45);
+  background: rgba(7, 19, 14, 0.86);
+  padding: 2px 9px;
+  font-size: 10px;
+  font-weight: 600;
+  color: #f0d9a6;
+  letter-spacing: 0.04em;
+  backdrop-filter: blur(4px);
+}
+.bj-dealer-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #5fbf8f;
+  box-shadow: 0 0 8px rgba(95, 191, 143, 0.9);
+}
+.bj-dealer-cards {
+  position: absolute;
+  z-index: 14;
+  left: 50%;
+  top: 30%;
+  transform: translate(-50%, -50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+@media (max-width: 767px) {
+  .bj-dealer-cards {
+    top: 30%;
+    gap: 4px;
+  }
+}
+.bj-total-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 999px;
+  border: 1px solid rgba(212, 168, 83, 0.45);
+  background: rgba(8, 20, 15, 0.86);
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #f0d9a6;
+  white-space: nowrap;
+}
+.bj-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(0, 0, 0, 0.25);
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-1);
+  transition: all 0.16s ease;
+  cursor: pointer;
+}
+.bj-chip-btn:hover {
+  border-color: rgba(212, 168, 83, 0.55);
+  color: #f0d9a6;
+}
+.bj-chip-btn.selected {
+  border-color: var(--gold);
+  background: var(--gold-soft);
+  color: var(--gold);
+}

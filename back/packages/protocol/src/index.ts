@@ -95,9 +95,28 @@ export interface AuthResponse {
   user: PublicUser;
 }
 
+export type GameType = 'holdem' | 'blackjack';
+export type RoomPhase =
+  | 'waiting'
+  | 'preflop'
+  | 'flop'
+  | 'turn'
+  | 'river'
+  | 'showdown'
+  | 'betting'
+  | 'dealing'
+  | 'player_turns'
+  | 'dealer_turn'
+  | 'settled';
+
+export type BlackjackOutcome = 'blackjack' | 'win' | 'push' | 'lose' | 'bust';
+
 export interface RoomSummary {
   id: string;
   name: string;
+  gameType: GameType;
+  minBet: number;
+  maxBet: number;
   smallBlind: number;
   bigBlind: number;
   startingChips: number;
@@ -106,7 +125,7 @@ export interface RoomSummary {
   allowRebuy: boolean;
   isPrivate: boolean;
   status: 'open' | 'closed';
-  phase: 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
+  phase: RoomPhase;
   playerCount: number;
   botCount: number;
   spectatorCount: number;
@@ -119,7 +138,10 @@ export interface RoomSummary {
 
 export interface CreateRoomRequest {
   name?: string;
-  smallBlind: number;
+  gameType?: GameType;
+  minBet?: number;
+  maxBet?: number;
+  smallBlind?: number;
   bigBlind?: number;
   startingChips: number;
   maxPlayers: number;
@@ -186,6 +208,7 @@ export interface ClientResult {
 }
 
 export interface ClientTableState {
+  gameType: 'holdem';
   roomId: string;
   roomName: string;
   phase: 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
@@ -225,6 +248,88 @@ export interface ClientTableState {
   result: ClientResult | null;
   events: Array<{ label: string; at: number; type: string }>;
   serverNow: number;
+}
+
+export interface ClientBlackjackHand {
+  cards: string[];
+  bet: number;
+  doubled: boolean;
+  fromSplit: boolean;
+  splitAces: boolean;
+  stood: boolean;
+  busted: boolean;
+  blackjack: boolean;
+  outcome: BlackjackOutcome | null;
+  net: number;
+  active: boolean;
+}
+
+export interface ClientBlackjackPlayer {
+  id: string;
+  name: string;
+  avatar: string;
+  seatIndex: number;
+  stack: number;
+  connected: boolean;
+  pendingLeave: boolean;
+  bet: number;
+  net: number;
+  outcome: string | null;
+  lastActionLabel: string | null;
+  hands: ClientBlackjackHand[];
+  activeHandIndex: number;
+  frame: string | null;
+  title: string | null;
+  isBot: boolean;
+}
+
+export interface ClientBlackjackAvailableActions {
+  canBet: boolean;
+  minBet: number;
+  maxBet: number;
+  hit: boolean;
+  stand: boolean;
+  double: boolean;
+  split: boolean;
+}
+
+export interface ClientBlackjackState {
+  gameType: 'blackjack';
+  roomId: string;
+  roomName: string;
+  phase: 'waiting' | 'betting' | 'dealing' | 'player_turns' | 'dealer_turn' | 'settled';
+  roundNumber: number;
+  deckCount: number;
+  minBet: number;
+  maxBet: number;
+  startingChips: number;
+  maxPlayers: number;
+  allowRebuy: boolean;
+  turnTimeoutSec: number;
+  hostId: string;
+  hostName: string;
+  dealerCards: string[];
+  dealerHoleHidden: boolean;
+  dealerValue: number;
+  dealerSoft: boolean;
+  dealerHoleCard: string | null;
+  players: ClientBlackjackPlayer[];
+  currentTurnPlayerId: string | null;
+  turnDeadline: number | null;
+  autoNextAt: number | null;
+  spectating: boolean;
+  spectatorCount: number;
+  viewer: { playerId: string; stack: number; bet: number; canBet: boolean } | null;
+  yourTurn: boolean;
+  availableActions: ClientBlackjackAvailableActions | null;
+  events: Array<{ label: string; at: number; type: string }>;
+  message: string | null;
+  serverNow: number;
+}
+
+export interface BlackjackActionPayload {
+  type: 'bet' | 'hit' | 'stand' | 'double' | 'split';
+  amount?: number;
 }
 
 export interface ChatMessage {
@@ -282,6 +387,41 @@ export interface HandDetail {
   shared: boolean;
   shareToken: string | null;
   playedAt: number;
+}
+
+export interface BlackjackRoundSummary {
+  id: number;
+  roomId: string;
+  roomName: string;
+  roundNumber: number;
+  dealerCards: string[];
+  netDelta: number;
+  outcome: string | null;
+  resultMessage: string;
+  playedAt: number;
+}
+
+export interface BlackjackRoundPlayerRecord {
+  userId: string;
+  name: string;
+  isBot: boolean;
+  startStack: number;
+  endStack: number;
+  delta: number;
+  outcome: string | null;
+  hands: Array<{
+    cards: string[];
+    bet: number;
+    doubled: boolean;
+    fromSplit: boolean;
+    splitAces: boolean;
+    outcome: string | null;
+    net: number;
+  }>;
+}
+
+export interface BlackjackRoundDetail extends BlackjackRoundSummary {
+  players: BlackjackRoundPlayerRecord[];
 }
 
 export interface PlayerStats {
@@ -533,7 +673,7 @@ export interface RiskCollusionRow {
 
 export interface ServerToClientEvents {
   'lobby:rooms': (payload: { rooms: RoomSummary[] }) => void;
-  'table:state': (payload: { state: ClientTableState }) => void;
+  'table:state': (payload: { state: ClientTableState | ClientBlackjackState }) => void;
   'table:kicked': (payload: { reason: string }) => void;
   'table:error': (payload: { message: string }) => void;
   'table:toast': (payload: { message: string; kind: 'info' | 'success' | 'error' }) => void;
@@ -560,7 +700,7 @@ export interface ClientToServerEvents {
   'table:leave': (payload?: Record<string, never>, ack?: (res: { ok: boolean; error?: string }) => void) => void;
   'table:start': (payload: { roomId?: string }, ack?: (res: { ok: boolean; error?: string }) => void) => void;
   'table:action': (
-    payload: { action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number } },
+    payload: { action: { type: 'fold' | 'check' | 'call' | 'raise'; to?: number } | BlackjackActionPayload },
     ack?: (res: { ok: boolean; error?: string }) => void,
   ) => void;
   'table:rebuy': (payload?: Record<string, never>, ack?: (res: { ok: boolean; error?: string }) => void) => void;

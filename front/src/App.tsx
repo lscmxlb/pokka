@@ -7,7 +7,7 @@ import { Toasts } from './components/Toasts';
 import { TopNav } from './components/TopNav';
 import { LoginPage } from './pages/LoginPage';
 import { LobbyPage } from './pages/LobbyPage';
-import { TablePage } from './pages/TablePage';
+import { RoomPage } from './pages/RoomPage';
 import { WalletPage } from './pages/WalletPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { ProfilePage } from './pages/ProfilePage';
@@ -82,7 +82,7 @@ export default function App() {
           path="/table/:roomId"
           element={
             <RequireAuth>
-              <TablePage />
+              <RoomPage />
             </RequireAuth>
           }
         />

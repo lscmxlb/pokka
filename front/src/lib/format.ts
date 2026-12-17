@@ -50,6 +50,28 @@ export const PHASE_LABEL: Record<string, string> = {
   turn: '转牌',
   river: '河牌',
   showdown: '摊牌',
+  betting: '下注中',
+  dealing: '发牌中',
+  player_turns: '玩家行动',
+  dealer_turn: '荷官行动',
+  settled: '本局结算',
+};
+
+export const BLACKJACK_OUTCOME_LABEL: Record<string, string> = {
+  blackjack: '黑杰克',
+  win: '获胜',
+  push: '和局',
+  lose: '落败',
+  bust: '爆牌',
+};
+
+export const BLACKJACK_PHASE_LABEL: Record<string, string> = {
+  waiting: '等待开局',
+  betting: '下注阶段',
+  dealing: '荷官发牌',
+  player_turns: '玩家行动',
+  dealer_turn: '荷官补牌',
+  settled: '本局结算',
 };
 
 export const REASON_LABEL: Record<string, string> = {
@@ -111,6 +133,6 @@ export const STREET_LABEL: Record<string, string> = {
 
 export function phaseBadge(phase: string): { label: string; cls: string } {
   if (phase === 'waiting') return { label: '等待开局', cls: 'badge badge-green' };
-  if (phase === 'showdown') return { label: '摊牌结算', cls: 'badge badge-purple' };
+  if (phase === 'showdown' || phase === 'settled') return { label: '结算', cls: 'badge badge-purple' };
   return { label: `进行中 · ${PHASE_LABEL[phase] ?? phase}`, cls: 'badge badge-gold' };
 }

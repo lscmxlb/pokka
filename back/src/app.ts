@@ -38,7 +38,10 @@ import type {
   TournamentDetail,
   TournamentSummary,
   WalletEntry,
+  BlackjackRoundDetail,
+  BlackjackRoundSummary,
 } from '@poker/protocol';
+import { BlackjackManager } from './blackjackManager';
 import { BookingService, BOOKING_SELECT, mapBookingRow, type BookingRow } from './bookings';
 import { loadConfig, type Config } from './config';
 import { createPool, withTransaction, type Pool } from './db';
@@ -154,6 +157,7 @@ export interface AppContext {
   io: AppServer;
   hub: Hub;
   manager: RoomManager;
+  blackjack: BlackjackManager;
   points: PointsService;
   bookings: BookingService;
   tournaments: TournamentService;
@@ -317,6 +321,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
   await points.init();
   const manager = new RoomManager({ pool, io, hub, config, points });
   await manager.init();
+  const blackjack = new BlackjackManager({ pool, io, hub, config, points });
+  await blackjack.init();
+  manager.setBlackjackManager(blackjack);
   points.startOnlineTracking(() => manager.listOnlineSeatedUsers());
   const bookings = new BookingService(pool, manager, hub, config.bookingTickMs);
   bookings.start();
@@ -744,7 +751,10 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
   // ---------- Rooms ----------
   const createRoomSchema = z.object({
     name: z.string().trim().min(1, '房名不能为空').max(24, '房名最多 24 个字符').optional(),
-    smallBlind: z.number().int('小盲必须为整数').min(1, '小盲至少为 1').max(5000, '小盲最多为 5000'),
+    gameType: z.enum(['holdem', 'blackjack']).optional(),
+    minBet: z.number().int('最低下注必须为整数').min(1, '最低下注至少为 1').max(100000, '最低下注最多为 100000').optional(),
+    maxBet: z.number().int('最高下注必须为整数').min(1, '最高下注至少为 1').max(200000, '最高下注最多为 200000').optional(),
+    smallBlind: z.number().int('小盲必须为整数').min(1, '小盲至少为 1').max(5000, '小盲最多为 5000').optional(),
     bigBlind: z.number().int('大盲必须为整数').optional(),
     startingChips: z.number().int('初始筹码必须为整数').min(200, '初始筹码至少为 200').max(200000, '初始筹码最多为 200000'),
     maxPlayers: z.number().int('人数必须为整数').min(2, '至少 2 人').max(10, '最多 10 人'),
@@ -755,18 +765,12 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
   });
 
   app.get('/api/rooms', async () => {
-    return { rooms: manager.listPublicRooms() };
+    return { rooms: manager.listPublicLobbyRooms() };
   });
 
   app.post('/api/rooms', async (req) => {
     const body = createRoomSchema.parse(req.body);
-    const bigBlind = body.bigBlind ?? body.smallBlind * 2;
-    if (bigBlind !== body.smallBlind * 2) {
-      throw new HttpError(400, '大盲必须等于小盲的 2 倍');
-    }
-    if (body.startingChips < bigBlind * 20) {
-      throw new HttpError(400, `初始筹码必须不少于大盲的 20 倍（至少 ${bigBlind * 20}）`);
-    }
+    const gameType = body.gameType ?? 'holdem';
     const isPrivate = body.isPrivate ?? false;
     const password = body.password?.length ? body.password : undefined;
     if (password && password.length < 4) {
@@ -774,6 +778,41 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     }
     if (password && !isPrivate) {
       throw new HttpError(400, '只有私密房间可以设置密码');
+    }
+    if (gameType === 'blackjack') {
+      if (body.maxPlayers > 7) throw new HttpError(400, '21点牌桌最多 7 人');
+      if (config.autoBotsEnabled && !isPrivate && body.maxPlayers < 4) {
+        throw new HttpError(400, '公开牌桌至少需要 4 个座位（含 3 名电脑陪玩）');
+      }
+      const minBet = body.minBet ?? 10;
+      const maxBet = body.maxBet ?? 500;
+      if (maxBet < minBet) throw new HttpError(400, '最高下注不能低于最低下注');
+      if (body.startingChips < maxBet) {
+        throw new HttpError(400, `初始筹码必须不少于最高下注（至少 ${maxBet}）`);
+      }
+      const room = await blackjack.createRoom(
+        { id: req.authUser!.id, displayName: req.authUser!.displayName },
+        {
+          name: body.name,
+          minBet,
+          maxBet,
+          startingChips: body.startingChips,
+          maxPlayers: body.maxPlayers,
+          turnTimeoutSec: body.turnTimeoutSec,
+          allowRebuy: body.allowRebuy ?? true,
+          isPrivate,
+          password,
+        },
+      );
+      return { room };
+    }
+    if (body.smallBlind === undefined) throw new HttpError(400, '小盲不能为空');
+    const bigBlind = body.bigBlind ?? body.smallBlind * 2;
+    if (bigBlind !== body.smallBlind * 2) {
+      throw new HttpError(400, '大盲必须等于小盲的 2 倍');
+    }
+    if (body.startingChips < bigBlind * 20) {
+      throw new HttpError(400, `初始筹码必须不少于大盲的 20 倍（至少 ${bigBlind * 20}）`);
     }
     if (config.autoBotsEnabled && !isPrivate && body.maxPlayers < 4) {
       throw new HttpError(400, '公开牌桌至少需要 4 个座位（含 3 名电脑陪玩）');
@@ -798,7 +837,8 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
 
   app.get('/api/rooms/:id', async (req) => {
     const { id } = req.params as { id: string };
-    const room = manager.getRoomSummary(id.toUpperCase());
+    const roomId = id.toUpperCase();
+    const room = manager.getRoomSummary(roomId) ?? blackjack.getRoomSummary(roomId);
     if (!room) throw new HttpError(404, '房间不存在或已关闭');
     return { room };
   });
@@ -806,6 +846,19 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
   app.delete('/api/rooms/:id', async (req) => {
     const { id } = req.params as { id: string };
     const roomId = id.toUpperCase();
+    const bjRuntime = blackjack.getRuntime(roomId);
+    if (bjRuntime) {
+      const bjSummary = blackjack.getRoomSummary(roomId)!;
+      const user = req.authUser!;
+      const isAdmin = user.role === 'admin';
+      if (!isAdmin && bjSummary.hostId !== user.id) {
+        throw new HttpError(403, '只有房主或管理员可以关闭房间');
+      }
+      const active = ['betting', 'dealing', 'player_turns', 'dealer_turn'].includes(bjSummary.phase);
+      if (!isAdmin && active) throw new HttpError(409, '牌局进行中，无法关闭房间');
+      await blackjack.closeRoom(bjRuntime, isAdmin ? '房间已被管理员关闭' : '房主已关闭房间');
+      return { ok: true };
+    }
     const runtime = manager.getRuntime(roomId);
     const summary = manager.getRoomSummary(roomId);
     if (!runtime || !summary) throw new HttpError(404, '房间不存在或已关闭');
@@ -1282,6 +1335,89 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       };
     });
     return { hands };
+  });
+
+  app.get('/api/history/blackjack', async (req) => {
+    const query = req.query as { limit?: string };
+    const parsed = Number(query.limit ?? 30);
+    const limit = Number.isFinite(parsed) ? Math.min(Math.max(Math.floor(parsed), 1), 100) : 30;
+    const res = await pool.query<{
+      id: string;
+      room_id: string;
+      room_name: string;
+      round_number: number;
+      dealer_cards: string[];
+      players: Array<{ userId: string; delta: number; outcome: string | null }>;
+      message: string;
+      played_at: Date;
+    }>(
+      `SELECT r.id, r.room_id, r.room_name, r.round_number, r.dealer_cards, r.players, r.message, r.played_at
+         FROM blackjack_rounds r
+         JOIN blackjack_round_participants rp ON rp.round_id = r.id
+        WHERE rp.user_id = $1
+        ORDER BY r.id DESC
+        LIMIT $2`,
+      [req.authUser!.id, limit],
+    );
+    const rounds: BlackjackRoundSummary[] = res.rows.map((r) => {
+      const me = (r.players ?? []).find((p) => p.userId === req.authUser!.id);
+      return {
+        id: Number(r.id),
+        roomId: r.room_id,
+        roomName: r.room_name,
+        roundNumber: r.round_number,
+        dealerCards: r.dealer_cards ?? [],
+        netDelta: me?.delta ?? 0,
+        outcome: me?.outcome ?? null,
+        resultMessage: r.message,
+        playedAt: new Date(r.played_at).getTime(),
+      };
+    });
+    return { rounds };
+  });
+
+  app.get('/api/history/blackjack/:id', async (req) => {
+    const { id } = req.params as { id: string };
+    const roundId = Number(id);
+    if (!Number.isInteger(roundId) || roundId <= 0) throw new HttpError(400, '牌局编号无效');
+    const user = req.authUser!;
+    const res = await pool.query<{
+      id: string;
+      room_id: string;
+      room_name: string;
+      round_number: number;
+      dealer_cards: string[];
+      players: BlackjackRoundDetail['players'];
+      message: string;
+      played_at: Date;
+    }>(
+      `SELECT id, room_id, room_name, round_number, dealer_cards, players, message, played_at
+         FROM blackjack_rounds WHERE id = $1`,
+      [roundId],
+    );
+    const row = res.rows[0];
+    if (!row) throw new HttpError(404, '牌局记录不存在');
+    if (user.role !== 'admin') {
+      const part = await pool.query(
+        'SELECT 1 FROM blackjack_round_participants WHERE round_id = $1 AND user_id = $2',
+        [roundId, user.id],
+      );
+      if (part.rowCount === 0) throw new HttpError(403, '无权查看该牌局记录');
+    }
+    const me = (row.players ?? []).find((p) => p.userId === user.id);
+    const detail: BlackjackRoundDetail = {
+      id: Number(row.id),
+      roomId: row.room_id,
+      roomName: row.room_name,
+      roundNumber: row.round_number,
+      dealerCards: row.dealer_cards ?? [],
+      netDelta: me?.delta ?? 0,
+      outcome: me?.outcome ?? null,
+      resultMessage: row.message,
+      playedAt: new Date(row.played_at).getTime(),
+      players: row.players ?? [],
+    };
+    return { round: detail };
   });
 
   app.get('/api/history/:id', async (req) => {
@@ -2036,7 +2172,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const overview: AdminOverview = {
       users: Number(usersRes.rows[0].count),
       guests: Number(guestsRes.rows[0].count),
-      rooms: manager.listAllRooms().length,
+      rooms: manager.listAllRooms().length + blackjack.listAllRooms().length,
       hands: Number(handsRes.rows[0].count),
       onlineSockets: hub.onlineCount(),
     };
@@ -2098,7 +2234,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const dashboard: AdminDashboard = {
       users: Number(usersRes.rows[0].count),
       guests: Number(guestsRes.rows[0].count),
-      rooms: manager.listAllRooms().length,
+      rooms: manager.listAllRooms().length + blackjack.listAllRooms().length,
       hands: Number(handsRes.rows[0].count),
       onlineSockets: hub.onlineCount(),
       clubs: Number(clubsRes.rows[0].count),
@@ -2164,13 +2300,22 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
 
   app.get('/api/admin/rooms', async (req) => {
     assertAdmin(req);
-    return { rooms: manager.listAllRooms() };
+    const rooms = [...manager.listAllRooms(), ...blackjack.listAllRooms()].sort(
+      (a, b) => b.createdAt - a.createdAt,
+    );
+    return { rooms };
   });
 
   app.post('/api/admin/rooms/:id/close', async (req) => {
     assertAdmin(req);
     const { id } = req.params as { id: string };
-    const runtime = manager.getRuntime(id.toUpperCase());
+    const roomId = id.toUpperCase();
+    const bjRuntime = blackjack.getRuntime(roomId);
+    if (bjRuntime) {
+      await blackjack.closeRoom(bjRuntime, '房间已被管理员关闭');
+      return { ok: true };
+    }
+    const runtime = manager.getRuntime(roomId);
     if (!runtime) throw new HttpError(404, '房间不存在或已关闭');
     if (runtime.kind === 'tournament') throw new HttpError(409, '赛事牌桌请通过赛事管理操作');
     await manager.closeRoom(runtime, '房间已被管理员关闭');
@@ -2275,7 +2420,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     socket.join('lobby');
     socket.join(`user:${user.id}`);
     hub.add(socket);
-    socket.emit('lobby:rooms', { rooms: manager.listPublicRooms() });
+    socket.emit('lobby:rooms', { rooms: manager.listPublicLobbyRooms() });
     manager.handleSocket(socket);
     socket.on('disconnect', () => {
       hub.remove(socket);
@@ -2288,6 +2433,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     io,
     hub,
     manager,
+    blackjack,
     points,
     bookings,
     tournaments,
@@ -2304,6 +2450,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     async close() {
       tournaments.stop();
       bookings.stop();
+      blackjack.shutdown();
       manager.shutdown();
       await points.stopOnlineTracking();
       await new Promise<void>((resolve) => {

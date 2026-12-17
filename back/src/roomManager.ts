@@ -26,6 +26,7 @@ import type {
 import type { Config } from './config';
 import { withTransaction, type Pool } from './db';
 import { InsufficientFundsError } from './errors';
+import type { BlackjackManager } from './blackjackManager';
 import type { AppServer, AppSocket, Hub } from './hub';
 import type { OnlineUser, PointsService } from './points';
 import { generateRoomId, hashPassword, secureRng, verifyPassword } from './security';
@@ -179,6 +180,7 @@ export class RoomManager {
   private hub: Hub;
   private config: Config;
   private points: PointsService;
+  private blackjack: BlackjackManager | null = null;
 
   constructor(deps: RoomManagerDeps) {
     this.pool = deps.pool;
@@ -188,11 +190,17 @@ export class RoomManager {
     this.points = deps.points;
   }
 
+  setBlackjackManager(manager: BlackjackManager): void {
+    this.blackjack = manager;
+    manager.setElsewhereChecker((userId) => this.findRoomByUser(userId) !== null);
+    manager.setLobbyRoomsProvider(() => this.listPublicLobbyRooms());
+  }
+
   async init(): Promise<void> {
     const res = await this.pool.query(
       `SELECT id, name, host_id, host_name, small_blind, big_blind, starting_chips, max_players,
               turn_timeout_sec, allow_rebuy, is_private, password_hash, created_at, kind, tournament_id
-         FROM rooms WHERE status = 'open'`,
+         FROM rooms WHERE status = 'open' AND game_type = 'holdem'`,
     );
     for (const row of res.rows) {
       const room = this.buildRuntime({
@@ -278,6 +286,9 @@ export class RoomManager {
     return {
       id: room.id,
       name: room.name,
+      gameType: 'holdem',
+      minBet: room.smallBlind,
+      maxBet: room.bigBlind,
       smallBlind: room.smallBlind,
       bigBlind: room.bigBlind,
       startingChips: room.startingChips,
@@ -306,7 +317,7 @@ export class RoomManager {
   }
 
   listOnlineSeatedUsers(): OnlineUser[] {
-    const out: OnlineUser[] = [];
+    const out: OnlineUser[] = [...(this.blackjack?.listOnlineSeatedUsers() ?? [])];
     for (const room of this.rooms.values()) {
       if (room.closing) continue;
       for (const p of room.engine.players) {
@@ -326,8 +337,14 @@ export class RoomManager {
     return room ? this.toSummary(room) : null;
   }
 
+  listPublicLobbyRooms(): RoomSummary[] {
+    return [...this.listPublicRooms(), ...(this.blackjack?.listPublicRooms() ?? [])].sort(
+      (a, b) => b.createdAt - a.createdAt,
+    );
+  }
+
   broadcastLobby(): void {
-    this.io.to('lobby').emit('lobby:rooms', { rooms: this.listPublicRooms() });
+    this.io.to('lobby').emit('lobby:rooms', { rooms: this.listPublicLobbyRooms() });
   }
 
   // ---------- REST operations ----------
@@ -554,6 +571,7 @@ export class RoomManager {
     }
 
     return {
+      gameType: 'holdem',
       roomId: room.id,
       roomName: room.name,
       phase: engine.phase,
@@ -1088,6 +1106,7 @@ export class RoomManager {
     if (room) {
       await this.forceRemoveUserFromRoom(room, userId, '账号已被封禁');
     }
+    await this.blackjack?.handleUserBanned(userId);
     this.hub.disconnectUser(userId);
   }
 
@@ -1256,6 +1275,7 @@ export class RoomManager {
   }
 
   updateUserEquipment(userId: string, equipped: { frame: string | null; title: string | null }): void {
+    this.blackjack?.updateUserEquipment(userId, equipped);
     const room = this.findRoomByUser(userId);
     if (!room) return;
     const meta = room.seats.get(userId);
@@ -1266,6 +1286,7 @@ export class RoomManager {
   }
 
   updateUserProfile(userId: string, profile: { displayName?: string; avatar?: string }): void {
+    this.blackjack?.updateUserProfile(userId, profile);
     const room = this.findRoomByUser(userId);
     if (!room) return;
     const p = room.engine.players.find((x) => x.id === userId);
@@ -1285,6 +1306,7 @@ export class RoomManager {
   onSocketDisconnect(socket: AppSocket): void {
     const userId = socket.data.user?.id;
     if (!userId) return;
+    this.blackjack?.onSocketDisconnect(socket);
     void this.removeSpectatorSocket(socket).catch((err) => {
       console.error('[table:spectate] cleanup on disconnect failed', err);
     });
@@ -1307,6 +1329,9 @@ export class RoomManager {
     if (!user) return this.fail(socket, ack, '请先登录');
     const roomId = typeof payload.roomId === 'string' ? payload.roomId.trim().toUpperCase() : '';
     if (!roomId) return this.fail(socket, ack, '缺少房间号');
+    if (this.blackjack?.getRuntime(roomId)) {
+      return this.blackjack.join(socket, payload, ack);
+    }
     const room = this.rooms.get(roomId);
     if (!room || room.closing) return this.fail(socket, ack, '房间不存在或已关闭');
 
@@ -1328,7 +1353,7 @@ export class RoomManager {
     if (room.kind === 'tournament') {
       return this.fail(socket, ack, '锦标赛牌桌仅限参赛玩家入座');
     }
-    if (this.findRoomByUser(user.id)) {
+    if (this.findRoomByUser(user.id) || this.blackjack?.findRoomByUser(user.id)) {
       return this.fail(socket, ack, '请先离开当前牌桌');
     }
     if (room.engine.players.length >= room.maxPlayers) {
@@ -1416,12 +1441,15 @@ export class RoomManager {
     if (!user) return this.fail(socket, ack, '请先登录');
     const roomId = typeof payload.roomId === 'string' ? payload.roomId.trim().toUpperCase() : '';
     if (!roomId) return this.fail(socket, ack, '缺少房间号');
+    if (this.blackjack?.getRuntime(roomId)) {
+      return this.blackjack.spectate(socket, payload, ack);
+    }
     const room = this.rooms.get(roomId);
     if (!room || room.closing) return this.fail(socket, ack, '房间不存在或已关闭');
     if (room.kind !== 'cash' || room.isPrivate) {
       return this.fail(socket, ack, '仅公开现金牌桌支持观战');
     }
-    if (this.findRoomByUser(user.id)) {
+    if (this.findRoomByUser(user.id) || this.blackjack?.findRoomByUser(user.id)) {
       return this.fail(socket, ack, '请先离开当前牌桌后再观战');
     }
     const channel = `room:${room.id}`;
@@ -1442,6 +1470,10 @@ export class RoomManager {
     const user = socket.data.user;
     if (!user) return this.fail(socket, ack, '请先登录');
     await this.removeSpectatorSocket(socket);
+    if (this.blackjack?.findRoomByUser(user.id)) {
+      return this.blackjack.leave(socket, ack);
+    }
+    await this.blackjack?.removeSpectatorSocket(socket);
     const room = this.findRoomByUser(user.id);
     if (!room) {
       this.leaveAllRoomChannels(socket);
@@ -1494,6 +1526,9 @@ export class RoomManager {
   ): Promise<void> {
     const user = socket.data.user;
     if (!user) return this.fail(socket, ack, '请先登录');
+    if (this.blackjack?.findRoomByUser(user.id)) {
+      return this.blackjack.start(socket, payload, ack);
+    }
     const room = this.findRoomByUser(user.id);
     if (!room) return this.fail(socket, ack, '请先入座');
     if (payload.roomId && payload.roomId.toUpperCase() !== room.id) {
@@ -1512,11 +1547,14 @@ export class RoomManager {
 
   private async handleAction(
     socket: AppSocket,
-    payload: { action?: { type?: string; to?: number } },
+    payload: { action?: { type?: string; to?: number; amount?: number } },
     ack?: (res: { ok: boolean; error?: string }) => void,
   ): Promise<void> {
     const user = socket.data.user;
     if (!user) return this.fail(socket, ack, '请先登录');
+    if (this.blackjack?.findRoomByUser(user.id)) {
+      return this.blackjack.action(socket, payload as never, ack);
+    }
     const room = this.findRoomByUser(user.id);
     if (!room) return this.fail(socket, ack, '你不在牌桌中');
     const p = room.engine.players.find((x) => x.id === user.id);
@@ -1555,6 +1593,9 @@ export class RoomManager {
   ): Promise<void> {
     const user = socket.data.user;
     if (!user) return this.fail(socket, ack, '请先登录');
+    if (this.blackjack?.findRoomByUser(user.id)) {
+      return this.blackjack.rebuy(socket, ack);
+    }
     const room = this.findRoomByUser(user.id);
     if (!room) return this.fail(socket, ack, '你不在牌桌中');
     const p = room.engine.players.find((x) => x.id === user.id);
@@ -1597,6 +1638,9 @@ export class RoomManager {
   ): void {
     const user = socket.data.user;
     if (!user) return this.fail(socket, ack, '请先登录');
+    if (this.blackjack?.findRoomByUser(user.id)) {
+      return this.blackjack.chat(socket, payload, ack);
+    }
     const room = this.findRoomByUser(user.id);
     if (!room) return this.fail(socket, ack, '你不在牌桌中');
     const text = typeof payload.text === 'string' ? payload.text.trim() : '';

@@ -235,6 +235,14 @@
 > v1.7 为纯前端牌面、筹码、动画与音效细节迭代，不新增或修改任何 REST / Socket 协议字段与事件。
 > v1.8 为纯前端牌桌尺寸与牌面/筹码清晰化迭代，不新增或修改任何 REST / Socket 协议字段与事件。
 > v1.8.1 为纯前端 3D 牌面与筹码视觉精修（经典四色），不新增或修改任何 REST / Socket 协议字段与事件。
+> v1.9 新增 21 点（Blackjack）游戏类型：`rooms` 与房间接口扩展 `gameType` / `minBet` / `maxBet`，新增 `ClientBlackjackState` 与 `blackjack:*` 事件族及 21 点历史接口，详见下方「v1.9 协议要点摘要」。
+
+### v1.9 协议要点摘要（21点）
+- 房间：`POST /api/rooms` 支持 `gameType: 'holdem' | 'blackjack'`、`minBet`、`maxBet`；21 点房 `maxPlayers` 2–7、`startingChips >= maxBet`，公开房可启用电脑陪玩，私密房使用密码/邀请加入。大厅 `GET /api/rooms?gameType=blackjack` 可按游戏类型筛选。
+- 实时协议：21 点使用独立状态 `ClientBlackjackState`（`gameType/roomId/roomName/phase/roundNumber/deckCount/minBet/maxBet/startingChips/maxPlayers/allowRebuy/turnTimeoutSec/dealerCards/dealerHoleHidden/dealerValue/dealerSoft/players/currentTurnPlayerId/turnDeadline/viewer/yourTurn/availableActions/events/message/serverNow` 等）；`ClientBlackjackPlayer` 含 `stack/bet/net/outcome/lastActionLabel/hands/activeHandIndex/isBot`，`ClientBlackjackHand` 含 `cards/bet/doubled/fromSplit/splitAces/stood/busted/blackjack/outcome/net/active`。
+- 客户端请求复用牌桌事件：`table:join`（含 `roomId` 与私密房 `password`，入座扣带入筹码）、`table:action`（payload.action 为 `BlackjackActionPayload`：`{ type: 'bet', amount }` 下注，或 `{ type: 'hit' | 'stand' | 'double' | 'split' }`）、`table:start`（房主开局/下一局）、`table:rebuy`（补码）、`table:leave`、`table:chat`；服务端统一以 `table:state` 下发 `ClientBlackjackState`（`gameType='blackjack'`），错误通过 ack 与 `table:error` 返回。
+- 历史接口：`GET /api/history/blackjack?limit=...` 返回当前用户的 21 点牌局列表；`GET /api/history/blackjack/:id` 返回 `{ round: BlackjackRoundDetail }`，含庄家牌、各玩家每手牌、下注/加倍/分牌、结果与筹码变动。
+- 合规：21 点同样仅使用虚拟筹码，钱包与积分流水规则与德州扑克一致，不引入任何真实货币支付或提现。
 
 ### v1.6 协议要点摘要（电脑陪玩）
 - 电脑玩家仅出现在公开现金牌桌（`AUTO_BOTS_ENABLED=true`），ID 前缀 `bot:<roomId>:`；`ClientPlayer.isBot` / 结算 `showdown[].isBot` / `RoomSummary.botCount` / `HandDetail` 玩家 `isBot` 标识电脑；`hand_participants`、`user_stats`、钱包与积分流水不包含电脑。

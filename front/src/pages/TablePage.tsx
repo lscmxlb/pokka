@@ -1654,7 +1654,7 @@ function InfoTile({ label, value }: { label: string; value: string }) {
 
 const QUICK_PHRASES = ['大家好', 'Nice hand!', 'Good luck', '谢谢', 'GG', '快点吧'];
 
-function ChatPanel({
+export function ChatPanel({
   chats,
   events,
   readOnly = false,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import type { Activity, PublicUser, RoomBooking, RoomSummary } from '@poker/protocol';
+import type { Activity, GameType, PublicUser, RoomBooking, RoomSummary } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import { formatChips, formatDateTime, formatTime, phaseBadge } from '../lib/format';
 import { useAuthStore } from '../store/auth';
@@ -10,6 +10,12 @@ import { Modal } from '../components/Modal';
 
 const BLIND_PRESETS = [1, 2, 5, 10, 25, 50, 100, 200];
 const MAX_PLAYERS_OPTIONS = [2, 3, 4, 5, 6, 7, 8, 9, 10];
+const BLACKJACK_LIMIT_PRESETS = [
+  { minBet: 10, maxBet: 200 },
+  { minBet: 20, maxBet: 500 },
+  { minBet: 50, maxBet: 1000 },
+  { minBet: 100, maxBet: 2000 },
+];
 const TIMEOUT_OPTIONS = [15, 20, 30, 45, 60, 90, 120];
 const BOOKING_DURATION_OPTIONS = [30, 60, 90, 120, 180, 240];
 
@@ -57,6 +63,7 @@ export function LobbyPage() {
   const [joinError, setJoinError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<RoomSummary | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [gameFilter, setGameFilter] = useState<'all' | GameType>('all');
 
   const loadBookings = async () => {
     try {
@@ -125,6 +132,13 @@ export function LobbyPage() {
       return b.createdAt - a.createdAt;
     });
   }, [rooms]);
+
+  const filteredRooms = useMemo(
+    () => (gameFilter === 'all' ? sortedRooms : sortedRooms.filter((r) => r.gameType === gameFilter)),
+    [sortedRooms, gameFilter],
+  );
+  const holdemCount = rooms.filter((r) => r.gameType !== 'blackjack').length;
+  const blackjackCount = rooms.filter((r) => r.gameType === 'blackjack').length;
 
   const submitJoinCode = (e: FormEvent) => {
     e.preventDefault();
@@ -216,7 +230,7 @@ export function LobbyPage() {
             <span className="text-[var(--gold)]">{sortedRooms.length}</span> 桌在线
           </h1>
           <p className="mt-1 text-sm text-[var(--text-1)]">
-            选择公开牌桌加入，或用好友分享的房号进入私密牌局。公开牌桌入座后自动安排至少 3 名电脑陪玩。
+            德州扑克与 21 点同桌牌局任你选择。公开牌桌入座后自动安排至少 3 名电脑陪玩，私密牌局输入房号与密码即可约好友开桌。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -308,13 +322,36 @@ export function LobbyPage() {
         </div>
       )}
 
+      <div className="mb-4 flex flex-wrap items-center gap-2">
+        {(
+          [
+            ['all', `全部牌桌 ${sortedRooms.length}`],
+            ['holdem', `德州扑克 ${holdemCount}`],
+            ['blackjack', `21点 ${blackjackCount}`],
+          ] as const
+        ).map(([value, label]) => (
+          <button
+            key={value}
+            type="button"
+            onClick={() => setGameFilter(value)}
+            className={`rounded-full border px-3.5 py-1.5 text-xs font-semibold transition-colors ${
+              gameFilter === value
+                ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                : 'border-white/10 text-[var(--text-1)] hover:border-white/25 hover:text-[var(--text-0)]'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+      </div>
+
       {!loaded ? (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
           {[0, 1, 2].map((i) => (
             <div key={i} className="panel h-[196px] animate-pulse opacity-60" />
           ))}
         </div>
-      ) : sortedRooms.length === 0 ? (
+      ) : filteredRooms.length === 0 ? (
         <div className="panel flex flex-col items-center justify-center gap-4 px-6 py-16 text-center">
           <div className="flex gap-2">
             <span className="pcard pcard-md pcard-back" />
@@ -332,10 +369,11 @@ export function LobbyPage() {
         </div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {sortedRooms.map((room) => {
+          {filteredRooms.map((room) => {
             const badge = phaseBadge(room.phase);
             const isHost = user?.id === room.hostId;
             const full = room.playerCount >= room.maxPlayers;
+            const isBlackjack = room.gameType === 'blackjack';
             return (
               <div
                 key={room.id}
@@ -343,8 +381,13 @@ export function LobbyPage() {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="truncate text-base font-semibold text-[var(--text-0)]">
-                      {room.name}
+                    <div className="flex items-center gap-2">
+                      <span className={`badge ${isBlackjack ? 'badge-purple' : 'badge-gold'}`}>
+                        {isBlackjack ? '21点' : '德州'}
+                      </span>
+                      <div className="truncate text-base font-semibold text-[var(--text-0)]">
+                        {room.name}
+                      </div>
                     </div>
                     <div className="mt-1 flex items-center gap-2 text-xs text-[var(--text-2)]">
                       <span className="font-mono tracking-wider text-[var(--gold)]">
@@ -357,7 +400,14 @@ export function LobbyPage() {
                 </div>
 
                 <div className="mt-4 grid grid-cols-2 gap-2">
-                  <InfoCell label="盲注" value={`${formatChips(room.smallBlind)} / ${formatChips(room.bigBlind)}`} />
+                  <InfoCell
+                    label={isBlackjack ? '下注限额' : '盲注'}
+                    value={
+                      isBlackjack
+                        ? `${formatChips(room.minBet)} ~ ${formatChips(room.maxBet)}`
+                        : `${formatChips(room.smallBlind)} / ${formatChips(room.bigBlind)}`
+                    }
+                  />
                   <InfoCell label="初始筹码" value={formatChips(room.startingChips)} />
                   <InfoCell
                     label="人数"
@@ -783,8 +833,11 @@ function BookingModal({
 
 function CreateRoomModal({ onClose }: { onClose: () => void }) {
   const navigate = useNavigate();
+  const [gameType, setGameType] = useState<GameType>('holdem');
   const [name, setName] = useState('');
   const [smallBlind, setSmallBlind] = useState(10);
+  const [minBet, setMinBet] = useState(10);
+  const [maxBet, setMaxBet] = useState(200);
   const [startingChips, setStartingChips] = useState(2000);
   const [maxPlayers, setMaxPlayers] = useState(6);
   const [turnTimeoutSec, setTurnTimeoutSec] = useState(30);
@@ -794,23 +847,57 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const isBlackjack = gameType === 'blackjack';
   const bigBlind = smallBlind * 2;
-  const minChips = bigBlind * 20;
+  const minChips = isBlackjack ? maxBet : bigBlind * 20;
 
   const onSmallBlindChange = (sb: number) => {
     setSmallBlind(sb);
     if (startingChips < sb * 2 * 20) setStartingChips(sb * 2 * 20);
   };
 
+  const onLimitChange = (nextMin: number, nextMax: number) => {
+    setMinBet(nextMin);
+    setMaxBet(nextMax);
+    if (startingChips < nextMax) setStartingChips(Math.max(2000, nextMax * 4));
+    else if (startingChips < nextMax * 2) setStartingChips(Math.max(2000, nextMax * 4));
+  };
+
+  const switchGame = (next: GameType) => {
+    setGameType(next);
+    setError(null);
+    if (next === 'blackjack') {
+      if (!MAX_PLAYERS_OPTIONS.includes(maxPlayers) || maxPlayers > 7) setMaxPlayers(6);
+      setStartingChips((v) => Math.max(2000, maxBet * 4, v));
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(null);
-    if (startingChips < minChips) {
+    if (isBlackjack) {
+      if (!Number.isInteger(minBet) || minBet < 1 || !Number.isInteger(maxBet) || maxBet < minBet) {
+        setError('请设置有效的最低与最高下注限额');
+        return;
+      }
+      if (startingChips < maxBet) {
+        setError(`初始筹码不能低于最高下注（${formatChips(maxBet)}）`);
+        return;
+      }
+    } else if (startingChips < minChips) {
       setError(`初始筹码不能低于 20 倍大盲（${formatChips(minChips)}）`);
       return;
     }
     if (startingChips > 200000) {
       setError('初始筹码不能超过 200,000');
+      return;
+    }
+    if (!isBlackjack && maxPlayers < 4 && !isPrivate) {
+      setError('公开牌桌至少需要 4 个座位');
+      return;
+    }
+    if (isBlackjack && maxPlayers > 7) {
+      setError('21点牌桌最多 7 人');
       return;
     }
     if (isPrivate && password.trim() && (password.trim().length < 4 || password.trim().length > 32)) {
@@ -819,20 +906,32 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
     }
     setBusy(true);
     try {
-      const res = await api<{ room: RoomSummary }>('/rooms', {
-        method: 'POST',
-        body: {
-          name: name.trim() || undefined,
-          smallBlind,
-          bigBlind,
-          startingChips,
-          maxPlayers,
-          turnTimeoutSec,
-          allowRebuy,
-          isPrivate,
-          password: isPrivate && password.trim() ? password.trim() : undefined,
-        },
-      });
+      const body = isBlackjack
+        ? {
+            name: name.trim() || undefined,
+            gameType: 'blackjack',
+            minBet,
+            maxBet,
+            startingChips,
+            maxPlayers,
+            turnTimeoutSec,
+            allowRebuy,
+            isPrivate,
+            password: isPrivate && password.trim() ? password.trim() : undefined,
+          }
+        : {
+            name: name.trim() || undefined,
+            gameType: 'holdem',
+            smallBlind,
+            bigBlind,
+            startingChips,
+            maxPlayers,
+            turnTimeoutSec,
+            allowRebuy,
+            isPrivate,
+            password: isPrivate && password.trim() ? password.trim() : undefined,
+          };
+      const res = await api<{ room: RoomSummary }>('/rooms', { method: 'POST', body });
       pushToast(`牌桌已创建，房号 ${res.room.id}`, 'success');
       navigate(`/table/${res.room.id}`);
     } catch (err) {
@@ -846,6 +945,34 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
     <Modal title="创建牌桌" onClose={onClose} widthClass="max-w-xl">
       <form onSubmit={submit} className="space-y-5">
         <div>
+          <div className="label">游戏类型</div>
+          <div className="grid grid-cols-2 gap-2">
+            {(
+              [
+                ['holdem', '德州扑克', '经典多人牌桌 · 盲注与公共牌'],
+                ['blackjack', '21点', '美女荷官发牌 · 与庄家比点数'],
+              ] as const
+            ).map(([value, title, desc]) => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => switchGame(value)}
+                className={`rounded-xl border px-3 py-2.5 text-left transition-colors ${
+                  gameType === value
+                    ? 'border-[var(--gold)] bg-[var(--gold-soft)]'
+                    : 'border-white/10 hover:border-white/25'
+                }`}
+              >
+                <div className={`text-sm font-semibold ${gameType === value ? 'text-[var(--gold)]' : 'text-[var(--text-0)]'}`}>
+                  {title}
+                </div>
+                <div className="mt-0.5 text-[11px] leading-4 text-[var(--text-2)]">{desc}</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div>
           <label className="label" htmlFor="create-name">
             牌桌名称（可选）
           </label>
@@ -853,31 +980,79 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
             id="create-name"
             className="input"
             maxLength={24}
-            placeholder="留空则使用「你的昵称的牌桌」"
+            placeholder={isBlackjack ? '留空则使用「你的昵称的21点牌桌」' : '留空则使用「你的昵称的牌桌」'}
             value={name}
             onChange={(e) => setName(e.target.value)}
           />
         </div>
 
-        <div>
-          <div className="label">盲注档位（小盲 / 大盲）</div>
-          <div className="grid grid-cols-4 gap-2">
-            {BLIND_PRESETS.map((sb) => (
-              <button
-                key={sb}
-                type="button"
-                onClick={() => onSmallBlindChange(sb)}
-                className={`rounded-lg border px-2 py-2 text-[13px] tabular-nums transition-colors ${
-                  smallBlind === sb
-                    ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
-                    : 'border-white/10 text-[var(--text-1)] hover:border-white/25 hover:text-[var(--text-0)]'
-                }`}
-              >
-                {formatChips(sb)} / {formatChips(sb * 2)}
-              </button>
-            ))}
+        {isBlackjack ? (
+          <div>
+            <div className="label">下注限额（最低 / 最高）</div>
+            <div className="grid grid-cols-4 gap-2">
+              {BLACKJACK_LIMIT_PRESETS.map((preset) => (
+                <button
+                  key={`${preset.minBet}-${preset.maxBet}`}
+                  type="button"
+                  onClick={() => onLimitChange(preset.minBet, preset.maxBet)}
+                  className={`rounded-lg border px-2 py-2 text-[13px] tabular-nums transition-colors ${
+                    minBet === preset.minBet && maxBet === preset.maxBet
+                      ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                      : 'border-white/10 text-[var(--text-1)] hover:border-white/25 hover:text-[var(--text-0)]'
+                  }`}
+                >
+                  {formatChips(preset.minBet)} ~ {formatChips(preset.maxBet)}
+                </button>
+              ))}
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <div>
+                <label className="label" htmlFor="create-minbet">最低下注</label>
+                <input
+                  id="create-minbet"
+                  type="number"
+                  className="input tabular-nums"
+                  min={1}
+                  step={1}
+                  value={minBet}
+                  onChange={(e) => setMinBet(Math.max(1, Math.floor(Number(e.target.value) || 0)))}
+                />
+              </div>
+              <div>
+                <label className="label" htmlFor="create-maxbet">最高下注</label>
+                <input
+                  id="create-maxbet"
+                  type="number"
+                  className="input tabular-nums"
+                  min={minBet}
+                  step={1}
+                  value={maxBet}
+                  onChange={(e) => setMaxBet(Math.max(1, Math.floor(Number(e.target.value) || 0)))}
+                />
+              </div>
+            </div>
           </div>
-        </div>
+        ) : (
+          <div>
+            <div className="label">盲注档位（小盲 / 大盲）</div>
+            <div className="grid grid-cols-4 gap-2">
+              {BLIND_PRESETS.map((sb) => (
+                <button
+                  key={sb}
+                  type="button"
+                  onClick={() => onSmallBlindChange(sb)}
+                  className={`rounded-lg border px-2 py-2 text-[13px] tabular-nums transition-colors ${
+                    smallBlind === sb
+                      ? 'border-[var(--gold)] bg-[var(--gold-soft)] text-[var(--gold)]'
+                      : 'border-white/10 text-[var(--text-1)] hover:border-white/25 hover:text-[var(--text-0)]'
+                  }`}
+                >
+                  {formatChips(sb)} / {formatChips(sb * 2)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
 
         <div className="grid gap-4 sm:grid-cols-3">
           <div>
@@ -908,11 +1083,13 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
               value={maxPlayers}
               onChange={(e) => setMaxPlayers(Number(e.target.value))}
             >
-              {MAX_PLAYERS_OPTIONS.filter((n) => isPrivate || n >= 4).map((n) => (
-                <option key={n} value={n}>
-                  {n} 人
-                </option>
-              ))}
+              {MAX_PLAYERS_OPTIONS.filter((n) => (isBlackjack ? n <= 7 : true))
+                .filter((n) => isPrivate || n >= 4)
+                .map((n) => (
+                  <option key={n} value={n}>
+                    {n} 人{n === 7 && isBlackjack ? '（满座 7 人）' : ''}
+                  </option>
+                ))}
             </select>
           </div>
           <div>
@@ -961,7 +1138,7 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
 
         <div className="rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs leading-5 text-[var(--text-2)]">
           {isPrivate
-            ? '私密房间不安排电脑陪玩，适合好友约局。'
+            ? '私密房间不安排电脑陪玩，适合好友约局（21点支持 2-7 人围坐，各自与荷官比点数）。'
             : '公开牌桌入座后自动安排至少 3 名电脑陪玩，至少需要 4 个座位；电脑筹码不计入玩家资产、积分与排行。'}
         </div>
 

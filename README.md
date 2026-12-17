@@ -108,7 +108,7 @@ npm run dev:web
 ## 测试
 
 ```bash
-npm test              # 当前 9 个测试文件全部通过（按维度：规则引擎 16；后端 API 5；实时对局 5；积分道具 5；P1 7；P2 6；P3 5；电脑陪玩 4；前端 3D 能力检测 4）
+npm test              # 当前 12 个测试文件全部通过（按维度：德州规则引擎 16；21 点规则引擎 7；后端 API 5；实时对局 5；积分道具 5；P1 7；P2 6；P3 5；电脑陪玩 4；21 点后端集成 3；前端 3D 能力检测 4；前端牌面与筹码数据 5）
 npm run test:engine   # 仅规则引擎（16 用例）
 npm run test:server   # 仅后端集成（需 PG/Redis 已启动）
 npm run typecheck     # 前端 + 后端类型检查
@@ -124,6 +124,7 @@ front/         前端 React 玩家端 + /admin 管理后台
 back/          后端 Fastify REST + Socket.IO + 房间服务 + 数据库迁移
   packages/
     engine/    德州扑克规则引擎（纯函数，无 IO）
+    blackjack/ 21 点规则引擎（纯函数，无 IO）
     protocol/  前后端共享协议与类型
   sql/         数据库建表脚本
 docs/          SPEC / 设计规范 / 协议 / 进度 / 测试报告 / 开发计划
