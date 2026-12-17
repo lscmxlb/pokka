@@ -7,12 +7,12 @@ export interface ChipDenom {
 }
 
 export const CHIP_DENOMS: ChipDenom[] = [
-  { value: 1000, label: '1K', color: '#c9a24b', ring: '#fff0bd', ink: '#1d1503' },
-  { value: 500, label: '500', color: '#8b5cf6', ring: '#ddd0ff', ink: '#1c1230' },
-  { value: 100, label: '100', color: '#2b2f3a', ring: '#c7cfdf', ink: '#111827' },
-  { value: 25, label: '25', color: '#2f9e6e', ring: '#b9f5d9', ink: '#052318' },
-  { value: 5, label: '5', color: '#d6544a', ring: '#ffd0c9', ink: '#2a0d09' },
-  { value: 1, label: '1', color: '#e5e1d6', ring: '#8f8a7a', ink: '#25231d' },
+  { value: 1000, label: '1K', color: '#a9843f', ring: '#f3e3b8', ink: '#2a1d08' },
+  { value: 500, label: '500', color: '#2a557d', ring: '#cfe1f2', ink: '#0f2135' },
+  { value: 100, label: '100', color: '#1f2228', ring: '#d6d9e0', ink: '#1b1d22' },
+  { value: 25, label: '25', color: '#226346', ring: '#c9eeda', ink: '#08261a' },
+  { value: 5, label: '5', color: '#9f2f2c', ring: '#f3cfc9', ink: '#2c0d0b' },
+  { value: 1, label: '1', color: '#d8d2c1', ring: '#8d846e', ink: '#25231d' },
 ];
 
 export interface ChipGroup extends ChipDenom {
