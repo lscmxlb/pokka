@@ -29,8 +29,21 @@ interface DropAnim {
   start: number;
 }
 
-const CARD_W = 0.3;
-const CARD_H = 0.42;
+const CARD_W = 0.38;
+const CARD_H = 0.532;
+const CARD_STEP = 0.43;
+const CARD_Y = 0.108;
+const HOLE_X = 0.23;
+const HOLE_Z = 0.58;
+const POT_X = 0.86;
+const POT_Z = 0.34;
+const CHIP_R = 0.095;
+const CHIP_H = 0.042;
+const CHIP_Y_STEP = 0.045;
+const CHIP_COL_STEP = 0.17;
+const CAM_ELEV = (42 * Math.PI) / 180;
+const CAM_LOOK_Z = 0.06;
+const CAM_FOV = 38;
 
 function roundedRect(
   ctx: CanvasRenderingContext2D,
@@ -54,55 +67,54 @@ function roundedRect(
 }
 
 function cardTexture(card: string | null, faceDown = false): THREE.CanvasTexture {
+  const W = 512;
+  const H = 720;
   const canvas = document.createElement('canvas');
-  canvas.width = 256;
-  canvas.height = 360;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 256, 360);
+    ctx.clearRect(0, 0, W, H);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
     if (!card && !faceDown) {
-      roundedRect(ctx, 8, 8, 240, 344, 26);
-      ctx.fillStyle = 'rgba(6, 18, 13, 0.35)';
+      roundedRect(ctx, 14, 14, 484, 692, 44);
+      ctx.fillStyle = 'rgba(6, 18, 13, 0.32)';
       ctx.fill();
-      ctx.strokeStyle = 'rgba(212, 168, 83, 0.35)';
-      ctx.lineWidth = 4;
-      ctx.setLineDash([10, 8]);
+      ctx.strokeStyle = 'rgba(212, 168, 83, 0.45)';
+      ctx.lineWidth = 6;
+      ctx.setLineDash([18, 14]);
       ctx.stroke();
+      ctx.setLineDash([]);
     } else if (faceDown) {
-      roundedRect(ctx, 6, 6, 244, 348, 26);
-      const grad = ctx.createLinearGradient(0, 0, 256, 360);
-      grad.addColorStop(0, '#1c3d5c');
-      grad.addColorStop(1, '#0d2036');
+      roundedRect(ctx, 12, 12, 488, 696, 44);
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, '#17405f');
+      grad.addColorStop(1, '#0b1c30');
       ctx.fillStyle = grad;
       ctx.fill();
       ctx.strokeStyle = '#d4a853';
-      ctx.lineWidth = 8;
+      ctx.lineWidth = 14;
       ctx.stroke();
-      ctx.strokeStyle = 'rgba(212, 168, 83, 0.35)';
-      ctx.lineWidth = 3;
-      roundedRect(ctx, 24, 24, 208, 312, 16);
+      ctx.strokeStyle = 'rgba(212, 168, 83, 0.45)';
+      ctx.lineWidth = 5;
+      roundedRect(ctx, 42, 42, 428, 636, 28);
       ctx.stroke();
-      ctx.fillStyle = 'rgba(212, 168, 83, 0.22)';
-      for (let i = 0; i < 6; i += 1) {
-        for (let j = 0; j < 8; j += 1) {
-          ctx.beginPath();
-          ctx.arc(44 + i * 32, 46 + j * 38, 5, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
+      ctx.fillStyle = 'rgba(212, 168, 83, 0.26)';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = 'bold 190px Georgia, serif';
+      ctx.fillText('♠', 256, 368);
     } else {
-      roundedRect(ctx, 6, 6, 244, 348, 26);
-      const grad = ctx.createLinearGradient(0, 0, 0, 360);
-      grad.addColorStop(0, '#fffdf8');
-      grad.addColorStop(1, '#efe8d6');
-      ctx.fillStyle = grad;
+      roundedRect(ctx, 12, 12, 488, 696, 40);
+      ctx.fillStyle = '#fffdf7';
       ctx.fill();
-      ctx.strokeStyle = '#c9bd9e';
-      ctx.lineWidth = 4;
+      ctx.strokeStyle = '#b9ad90';
+      ctx.lineWidth = 6;
       ctx.stroke();
 
       const red = isRedCard(card!);
-      const ink = red ? '#c0392b' : '#1d2321';
+      const ink = red ? '#c62828' : '#15191d';
       const rank = cardRank(card!);
       const suit = cardSuit(card!);
       ctx.fillStyle = ink;
@@ -113,48 +125,44 @@ function cardTexture(card: string | null, faceDown = false): THREE.CanvasTexture
         if (flip) ctx.rotate(Math.PI);
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = 'bold 40px Georgia, serif';
-        ctx.fillText(rank, 0, -8);
-        ctx.font = 'bold 34px Georgia, serif';
-        ctx.fillText(suit, 0, 28);
+        ctx.font = '900 92px Georgia, "Times New Roman", serif';
+        ctx.fillText(rank, 0, 0);
+        ctx.font = '900 64px Georgia, "Times New Roman", serif';
+        ctx.fillText(suit, 0, 66);
         ctx.restore();
       };
-      drawCorner(40, 46, false);
-      drawCorner(216, 314, true);
+      drawCorner(80, 88, false);
+      drawCorner(432, 632, true);
 
       if (rank === 'A') {
-        ctx.font = 'bold 136px Georgia, serif';
+        ctx.font = '900 300px Georgia, "Times New Roman", serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.fillText(suit, 128, 180);
+        ctx.fillText(suit, 256, 368);
       } else if (isFaceRank(rank)) {
-        roundedRect(ctx, 58, 64, 140, 232, 16);
-        ctx.fillStyle = red ? 'rgba(192, 57, 43, 0.07)' : 'rgba(29, 35, 33, 0.06)';
+        roundedRect(ctx, 126, 150, 260, 420, 28);
+        ctx.fillStyle = red ? 'rgba(198, 40, 40, 0.06)' : 'rgba(21, 25, 29, 0.05)';
         ctx.fill();
         ctx.strokeStyle = ink;
-        ctx.lineWidth = 3;
-        ctx.stroke();
-        roundedRect(ctx, 66, 72, 124, 216, 11);
-        ctx.strokeStyle = 'rgba(212, 168, 83, 0.55)';
-        ctx.lineWidth = 2;
+        ctx.lineWidth = 6;
         ctx.stroke();
         ctx.fillStyle = ink;
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
-        ctx.font = 'bold 26px Georgia, serif';
-        ctx.fillText(suit, 128, 100);
-        ctx.font = 'bold 88px Georgia, serif';
-        ctx.fillText(rank, 128, 176);
-        ctx.font = 'bold 17px Georgia, serif';
-        ctx.fillText(FACE_RANK_NAME[rank], 128, 232);
-        ctx.font = 'bold 22px Georgia, serif';
-        ctx.fillText(suit, 128, 264);
+        ctx.font = '900 52px Georgia, "Times New Roman", serif';
+        ctx.fillText(suit, 256, 214);
+        ctx.font = '900 172px Georgia, "Times New Roman", serif';
+        ctx.fillText(rank, 256, 350);
+        ctx.font = '800 34px Georgia, "Times New Roman", serif';
+        ctx.fillText(FACE_RANK_NAME[rank], 256, 458);
+        ctx.font = '900 46px Georgia, "Times New Roman", serif';
+        ctx.fillText(suit, 256, 524);
       } else {
-        const left = 48;
-        const right = 208;
-        const top = 52;
-        const bottom = 308;
-        ctx.font = 'bold 44px Georgia, serif';
+        const left = 152;
+        const right = 360;
+        const top = 116;
+        const bottom = 598;
+        ctx.font = '900 88px Georgia, "Times New Roman", serif';
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         for (const pip of cardPips(card!)) {
@@ -173,7 +181,7 @@ function cardTexture(card: string | null, faceDown = false): THREE.CanvasTexture
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
@@ -181,40 +189,37 @@ function cardTexture(card: string | null, faceDown = false): THREE.CanvasTexture
 function chipFaceTexture(denomValue: number): THREE.CanvasTexture {
   const denom = CHIP_DENOMS.find((d) => d.value === denomValue) ?? CHIP_DENOMS[CHIP_DENOMS.length - 1];
   const canvas = document.createElement('canvas');
-  canvas.width = 128;
-  canvas.height = 128;
+  canvas.width = 256;
+  canvas.height = 256;
   const ctx = canvas.getContext('2d');
   if (ctx) {
-    ctx.clearRect(0, 0, 128, 128);
+    ctx.clearRect(0, 0, 256, 256);
     ctx.beginPath();
-    ctx.arc(64, 64, 60, 0, Math.PI * 2);
+    ctx.arc(128, 128, 124, 0, Math.PI * 2);
     ctx.fillStyle = denom.color;
     ctx.fill();
-    ctx.save();
-    ctx.setLineDash([12, 9]);
+    ctx.strokeStyle = 'rgba(0, 0, 0, 0.28)';
+    ctx.lineWidth = 5;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(128, 128, 98, 0, Math.PI * 2);
+    ctx.strokeStyle = denom.ring;
     ctx.lineWidth = 8;
-    ctx.strokeStyle = denom.ring;
-    ctx.beginPath();
-    ctx.arc(64, 64, 52, 0, Math.PI * 2);
     ctx.stroke();
-    ctx.restore();
     ctx.beginPath();
-    ctx.arc(64, 64, 34, 0, Math.PI * 2);
-    ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+    ctx.arc(128, 128, 92, 0, Math.PI * 2);
+    ctx.fillStyle = '#fffdf4';
     ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = denom.ring;
-    ctx.stroke();
     ctx.fillStyle = denom.ink;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    const fontSize = denom.label.length >= 3 ? 23 : 28;
-    ctx.font = `bold ${fontSize}px Arial, sans-serif`;
-    ctx.fillText(denom.label, 64, 66);
+    const fontSize = denom.label.length >= 3 ? 78 : 100;
+    ctx.font = `900 ${fontSize}px Arial, Helvetica, sans-serif`;
+    ctx.fillText(denom.label, 128, 135);
   }
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 4;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
@@ -249,6 +254,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     renderer: THREE.WebGLRenderer;
     scene: THREE.Scene;
     camera: THREE.PerspectiveCamera;
+    camBase: THREE.Vector3;
     feltMat: THREE.MeshStandardMaterial;
     seatGroup: THREE.Group;
     potGroup: THREE.Group;
@@ -295,9 +301,10 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     container.appendChild(renderer.domElement);
 
     const scene = new THREE.Scene();
-    const camera = new THREE.PerspectiveCamera(40, 16 / 9, 0.1, 80);
-    camera.position.set(0, 4.2, 5.0);
-    camera.lookAt(0, 0, 0.05);
+    const camera = new THREE.PerspectiveCamera(CAM_FOV, 16 / 9, 0.1, 80);
+    const camBase = new THREE.Vector3(0, 2.4, 2.6);
+    camera.position.copy(camBase);
+    camera.lookAt(0, 0, CAM_LOOK_Z);
 
     const onContextLost = (event: Event) => {
       event.preventDefault();
@@ -364,32 +371,32 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     const labelMat = new THREE.MeshBasicMaterial({
       map: labelTexture('POKER HALL'),
       transparent: true,
-      opacity: 0.17,
+      opacity: 0.14,
       depthWrite: false,
     });
     const label = new THREE.Mesh(new THREE.PlaneGeometry(1.25, 0.62), labelMat);
     label.rotation.x = -Math.PI / 2;
-    label.position.set(0, 0.096, 0.28);
+    label.position.set(0, 0.094, 0.26);
     table.add(label);
 
     const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
     const cardMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < 5; i += 1) {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, toneMapped: false });
       const mesh = new THREE.Mesh(cardGeo, mat);
       mesh.rotation.x = -Math.PI / 2;
-      mesh.position.set((i - 2) * 0.34, 0.105, -0.02);
+      mesh.position.set((i - 2) * CARD_STEP, CARD_Y, -0.06);
       mesh.renderOrder = 2;
       table.add(mesh);
       cardMeshes.push(mesh);
     }
     const holeMeshes: THREE.Mesh[] = [];
     for (let i = 0; i < 2; i += 1) {
-      const mat = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide });
+      const mat = new THREE.MeshBasicMaterial({ transparent: true, side: THREE.DoubleSide, toneMapped: false });
       const mesh = new THREE.Mesh(cardGeo, mat);
       mesh.rotation.x = -Math.PI / 2;
-      mesh.rotation.z = i === 0 ? 0.10 : -0.10;
-      mesh.position.set(i === 0 ? -0.19 : 0.19, 0.11, 0.66);
+      mesh.rotation.z = i === 0 ? 0.08 : -0.08;
+      mesh.position.set(i === 0 ? -HOLE_X : HOLE_X, CARD_Y + 0.004, HOLE_Z);
       mesh.renderOrder = 3;
       mesh.visible = false;
       table.add(mesh);
@@ -402,8 +409,8 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     table.add(potGroup);
     scene.add(table);
 
-    const chipGeo = new THREE.CylinderGeometry(0.075, 0.075, 0.036, 22);
-    const baseGeo = new THREE.CylinderGeometry(0.135, 0.145, 0.03, 26);
+    const chipGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 28);
+    const baseGeo = new THREE.CylinderGeometry(0.155, 0.168, 0.032, 30);
     const chipMats = new Map<number, THREE.Material[]>();
     for (const denom of CHIP_DENOMS) {
       const side = new THREE.MeshStandardMaterial({
@@ -413,11 +420,10 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       });
       const faceTex = chipFaceTexture(denom.value);
       textureCache.current.set(`chip:${denom.value}`, faceTex);
-      const top = new THREE.MeshStandardMaterial({
+      const top = new THREE.MeshBasicMaterial({
         map: faceTex,
-        roughness: 0.38,
-        metalness: 0.25,
       });
+      top.toneMapped = false;
       const bottom = new THREE.MeshStandardMaterial({
         color: new THREE.Color(denom.color),
         roughness: 0.5,
@@ -444,6 +450,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       renderer,
       scene,
       camera,
+      camBase,
       feltMat,
       seatGroup,
       potGroup,
@@ -463,6 +470,15 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       const h = container.clientHeight || 1;
       renderer.setSize(w, h, false);
       camera.aspect = w / h;
+      const tanHalf = Math.tan((CAM_FOV * Math.PI) / 360);
+      const frontZ = 1.18;
+      const needDepth =
+        (frontZ * Math.sin(CAM_ELEV)) / (0.93 * tanHalf) + frontZ * Math.cos(CAM_ELEV);
+      const needWidth = 1.86 / (tanHalf * Math.max(0.4, camera.aspect));
+      const dist = Math.max(needDepth, needWidth, 2.8);
+      camBase.set(0, Math.sin(CAM_ELEV) * dist, CAM_LOOK_Z + Math.cos(CAM_ELEV) * dist);
+      camera.position.copy(camBase);
+      camera.lookAt(0, 0, CAM_LOOK_Z);
       camera.updateProjectionMatrix();
     };
     resize();
@@ -475,8 +491,12 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       const ctx = sceneRef.current;
       if (!ctx) return;
       const t = (nowMs - started) / 1000;
-      camera.position.y = 4.2 + Math.sin(t * 0.55) * 0.06;
-      camera.lookAt(0, 0, 0.05);
+      camera.position.set(
+        ctx.camBase.x,
+        ctx.camBase.y + Math.sin(t * 0.55) * 0.035,
+        ctx.camBase.z,
+      );
+      camera.lookAt(0, 0, CAM_LOOK_Z);
 
       for (let i = ctx.dealAnims.length - 1; i >= 0; i -= 1) {
         const anim = ctx.dealAnims[i];
@@ -575,7 +595,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     const nextDealAnims = ctx.dealAnims.filter(
       (anim) => ctx.cardMeshes.includes(anim.mesh) || ctx.holeMeshes.includes(anim.mesh),
     );
-    const deckFrom = new THREE.Vector3(-0.95, 0.44, 0.12);
+    const deckFrom = new THREE.Vector3(-1.02, 0.46, 0.18);
     const scheduleDeal = (
       mesh: THREE.Mesh,
       to: THREE.Vector3,
@@ -607,7 +627,7 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       nextCommunity[i] = card;
       const mesh = ctx.cardMeshes[i];
       const mat = mesh.material as THREE.MeshBasicMaterial;
-      const target = new THREE.Vector3((i - 2) * 0.34, 0.105, -0.02);
+      const target = new THREE.Vector3((i - 2) * CARD_STEP, CARD_Y, -0.06);
       const animating = nextDealAnims.some((a) => a.mesh === mesh);
       mat.map = card ? getTexture(`c:${card}`, () => cardTexture(card)) : emptyTex;
       mat.opacity = 1;
@@ -629,8 +649,8 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       const card = holes[i] ?? null;
       nextHoles[i] = card;
       const mat = mesh.material as THREE.MeshBasicMaterial;
-      const rotZTo = i === 0 ? 0.1 : -0.1;
-      const target = new THREE.Vector3(i === 0 ? -0.19 : 0.19, 0.11, 0.66);
+      const rotZTo = i === 0 ? 0.08 : -0.08;
+      const target = new THREE.Vector3(i === 0 ? -HOLE_X : HOLE_X, CARD_Y + 0.004, HOLE_Z);
       const animating = nextDealAnims.some((a) => a.mesh === mesh);
       if (card) {
         mat.map = getTexture(`c:${card}`, () => cardTexture(card));
@@ -674,13 +694,13 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
       groups.forEach((denom, col) => {
         const mats = ctx.chipMats.get(denom.value) ?? ctx.chipMats.get(1);
         if (!mats) return;
-        const colX = cx + (col - (groups.length - 1) / 2) * 0.135 * options.scale;
+        const colX = cx + (col - (groups.length - 1) / 2) * CHIP_COL_STEP * options.scale;
         const visible = Math.min(denom.count, maxVisible);
         for (let i = 0; i < visible; i += 1) {
           const chip = new THREE.Mesh(ctx.chipGeo, mats);
           chip.scale.setScalar(options.scale);
           chip.rotation.y = col * 0.35;
-          const baseY = options.baseY + i * 0.038 * options.scale;
+          const baseY = options.baseY + i * CHIP_Y_STEP * options.scale;
           chip.position.set(colX, baseY, cz);
           group.add(chip);
           if (options.animateDrop) {
@@ -707,13 +727,13 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
         ctx.baseGeo,
         p.folded ? ctx.foldedMat : isTurn ? ctx.turnMat : ctx.chipMats.get(1)![0],
       );
-      base.position.set(x, 0.085, z);
-      base.scale.set(1, 1, 1.1);
+      base.position.set(x, 0.092, z);
+      base.scale.set(1, 1, 1.12);
       ctx.seatGroup.add(base);
       if (!p.folded && p.stack > 0) {
         addChipColumns(ctx.seatGroup, x, z, p.stack, {
-          scale: 0.85,
-          baseY: 0.112,
+          scale: 0.86,
+          baseY: 0.118,
           maxCols: 3,
           animateDrop: false,
         });
@@ -724,9 +744,9 @@ export default function Table3D({ state, felt, feltDark, onFallback }: Table3DPr
     const potDropped = prevPot !== null && state.pot > prevPot;
     prevPotRef.current = state.pot;
     if (state.pot > 0) {
-      addChipColumns(ctx.potGroup, 0.62, 0.22, state.pot, {
-        scale: 1.08,
-        baseY: 0.106,
+      addChipColumns(ctx.potGroup, POT_X, POT_Z, state.pot, {
+        scale: 1.15,
+        baseY: 0.118,
         maxCols: 3,
         animateDrop: potDropped,
         baseDelay: 120,

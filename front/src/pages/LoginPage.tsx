@@ -148,14 +148,14 @@ export function LoginPage() {
             参照高级私人牌室质感打造的 2D 德州扑克平台。创建牌桌、分享房号或邀请链接，与好友随时开局。
           </p>
           <div className="mt-10 flex items-center gap-4">
-            <div className="relative h-[132px] w-[180px]">
-              <div className="absolute left-1 top-2 rotate-[-16deg]">
+            <div className="relative h-[132px] w-[200px]">
+              <div className="absolute left-0 top-2 rotate-[-16deg]">
                 <PlayingCard card="As" size="lg" />
               </div>
-              <div className="absolute left-[58px] top-0 z-10">
+              <div className="absolute left-[63px] top-0 z-10">
                 <PlayingCard card="Kh" size="lg" />
               </div>
-              <div className="absolute left-[116px] top-2 z-20 rotate-[14deg]">
+              <div className="absolute left-[126px] top-2 z-20 rotate-[14deg]">
                 <PlayingCard card="Qd" size="lg" />
               </div>
             </div>

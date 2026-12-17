@@ -5,9 +5,9 @@ import { breakdownChips, chipColorForAmount, type ChipGroup } from '../lib/chips
 export type ChipStackSize = 'xs' | 'sm' | 'md';
 
 const CHIP_DIMS: Record<ChipStackSize, { d: number; step: number }> = {
-  xs: { d: 16, step: 5 },
-  sm: { d: 20, step: 6 },
-  md: { d: 26, step: 8 },
+  xs: { d: 26, step: 7 },
+  sm: { d: 34, step: 9 },
+  md: { d: 44, step: 11 },
 };
 
 function chipStyle(group: ChipGroup): CSSProperties {

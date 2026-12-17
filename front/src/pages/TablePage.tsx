@@ -37,9 +37,20 @@ function useNow(interval = 250): number {
   return now;
 }
 
-function seatPoint(seatIndex: number, maxPlayers: number): { x: number; y: number } {
+function seatPoint(
+  seatIndex: number,
+  maxPlayers: number,
+  mobile = false,
+): { x: number; y: number } {
   const theta = Math.PI / 2 + (2 * Math.PI * seatIndex) / Math.max(1, maxPlayers);
-  return { x: 50 + 43 * Math.cos(theta), y: 50 + 39 * Math.sin(theta) };
+  const cos = Math.cos(theta);
+  const sin = Math.sin(theta);
+  let y = 50 + 36 * sin;
+  if (mobile) {
+    if (sin < -0.3) y = 16;
+    else if (Math.abs(cos) > 0.85 && Math.abs(sin) < 0.2) y = 20;
+  }
+  return { x: 50 + 43 * cos, y };
 }
 
 function betPoint(pos: { x: number; y: number }): { x: number; y: number } {
@@ -74,6 +85,15 @@ export function TablePage() {
   const connected = useTableStore((s) => s.connected);
   const chats = useTableStore((s) => s.chats);
   const activeTable = table && table.roomId === roomId ? table : null;
+  const [isMobile, setIsMobile] = useState(() =>
+    typeof window !== 'undefined' && window.matchMedia('(max-width: 767px)').matches,
+  );
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const onChange = () => setIsMobile(mq.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
   const catalogItems = useCatalogStore((s) => s.items);
   const themeItem = findItem(catalogItems, user?.equippedTheme);
   const feltStyle = themeItem
@@ -242,7 +262,7 @@ export function TablePage() {
         pushFx(
           prevBets.map(([playerId, amount], idx) => {
             const player = activeTable.players.find((p) => p.id === playerId);
-            const from = player ? betPoint(seatPoint(player.seatIndex, maxPlayers)) : center;
+            const from = player ? betPoint(seatPoint(player.seatIndex, maxPlayers, isMobile)) : center;
             return { from, to: center, amount, delay: 280 + idx * 50, duration: 560 };
           }),
         );
@@ -264,7 +284,7 @@ export function TablePage() {
       pushFx(
         Array.from(winnerAmounts.entries()).map(([winnerId, amount]) => {
           const winner = activeTable.players.find((p) => p.id === winnerId);
-          const to = winner ? seatPoint(winner.seatIndex, maxPlayers) : center;
+          const to = winner ? seatPoint(winner.seatIndex, maxPlayers, isMobile) : center;
           return { from: center, to, amount: Math.max(1, Math.round(amount)), delay: baseDelay, duration: 760 };
         }),
       );
@@ -277,7 +297,7 @@ export function TablePage() {
       for (const player of activeTable.players) {
         const oldBet = prev.bets[player.id] ?? 0;
         if (player.currentBet > oldBet) {
-          const from = seatPoint(player.seatIndex, maxPlayers);
+          const from = seatPoint(player.seatIndex, maxPlayers, isMobile);
           arrivals.push({ from, to: betPoint(from), amount: player.currentBet, delay: 0, duration: 540 });
         }
       }
@@ -286,7 +306,7 @@ export function TablePage() {
         playChipDropSound(Math.min(4, arrivals.length + 1), 0, 0.95);
       }
     }
-  }, [activeTable]);
+  }, [activeTable, isMobile]);
 
   const canSpectateRoom = !!roomInfo && roomInfo.kind === 'cash' && !roomInfo.isPrivate;
 
@@ -664,7 +684,7 @@ export function TablePage() {
             )}
             <button
               type="button"
-              className="btn btn-ghost btn-sm lg:hidden"
+              className="btn btn-ghost btn-sm"
               onClick={() => setChatOpen(true)}
             >
               闲聊
@@ -698,10 +718,7 @@ export function TablePage() {
             </div>
           )}
 
-          <div
-            className="relative mx-auto w-full max-w-[980px] select-none"
-            style={{ aspectRatio: '16 / 9', minHeight: 380 }}
-          >
+          <div className="table-stage relative mx-auto w-full max-w-[1320px] select-none">
             {use3D ? (
               <>
                 <div className="absolute inset-0 overflow-hidden rounded-[28px]">
@@ -735,7 +752,7 @@ export function TablePage() {
                     </div>
                   </div>
                 ) : (
-                  <div className="pointer-events-none absolute left-1/2 top-2 z-10 flex -translate-x-1/2 items-center gap-2 rounded-full border border-[rgba(212,168,83,0.38)] bg-[rgba(6,18,13,0.72)] px-3 py-1 text-[11px] text-[#f0d9a6] backdrop-blur">
+                  <div className="pointer-events-none absolute left-3 top-3 z-10 flex items-center gap-2 rounded-full border border-[rgba(212,168,83,0.38)] bg-[rgba(6,18,13,0.78)] px-3 py-1 text-[11px] text-[#f0d9a6] backdrop-blur">
                     <span className="badge badge-gold !px-2 !py-0">
                       {PHASE_LABEL[activeTable.phase] ?? activeTable.phase}
                     </span>
@@ -752,9 +769,9 @@ export function TablePage() {
                 )}
               </>
             ) : (
-            <div className="felt-rail absolute inset-x-[7%] inset-y-[13%]">
+            <div className="felt-rail absolute inset-x-[4%] inset-y-[12%] sm:inset-x-[2%] sm:inset-y-[4%]">
               <div className="felt h-full w-full" style={feltStyle}>
-                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center">
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2 px-2 text-center sm:px-6">
                   {activeTable.phase === 'waiting' ? (
                     <>
                       <span className="logo-mark !h-10 !w-10 !text-xl opacity-80">♠</span>
@@ -777,7 +794,7 @@ export function TablePage() {
                           第 {activeTable.handNumber} 手
                         </span>
                       </div>
-                      <div className="mt-1 flex items-center gap-1 sm:gap-1.5">
+                      <div className="mt-1.5 flex items-center gap-1.5 sm:gap-2">
                         {[0, 1, 2, 3, 4].map((i) =>
                           activeTable.communityCards[i] ? (
                             <PlayingCard
@@ -787,7 +804,9 @@ export function TablePage() {
                               animate
                             />
                           ) : (
-                            <PlayingCard key={`slot-${i}`} card={null} size="md" />
+                            <span key={`slot-${i}`} className="hidden sm:inline-flex">
+                              <PlayingCard card={null} size="md" />
+                            </span>
                           ),
                         )}
                       </div>
@@ -800,13 +819,13 @@ export function TablePage() {
                             <ChipStack amount={activeTable.pot} size="sm" maxColumns={4} />
                           </div>
                         )}
-                        <div className="flex items-center gap-1.5 rounded-full border border-[rgba(212,168,83,0.38)] bg-black/30 px-3 py-1 text-xs text-[#f0d9a6]">
+                        <div className="flex items-center gap-2 rounded-full border border-[rgba(212,168,83,0.42)] bg-black/35 px-3.5 py-1 text-[13px] text-[#f0d9a6]">
                           <span
-                            className="inline-block h-2.5 w-2.5 rounded-full border-2 border-[var(--gold)] bg-[#0b1a14]"
+                            className="inline-block h-3 w-3 rounded-full border-[2.5px] border-[var(--gold)] bg-[#fffdf4]"
                             style={{ borderColor: chipAccentColor(activeTable.pot) }}
                           />
                           底池
-                          <span className="font-semibold tabular-nums text-[var(--text-0)]">
+                          <span className="text-sm font-bold tabular-nums text-[var(--text-0)]">
                             {formatChips(activeTable.pot)}
                           </span>
                         </div>
@@ -827,7 +846,7 @@ export function TablePage() {
             {Array.from({ length: activeTable.maxPlayers }, (_, i) => i)
               .filter((i) => !occupiedSeats.has(i))
               .map((i) => {
-                const pos = seatPoint(i, activeTable.maxPlayers);
+                const pos = seatPoint(i, activeTable.maxPlayers, isMobile);
                 return (
                   <div
                     key={`empty-${i}`}
@@ -840,7 +859,7 @@ export function TablePage() {
               })}
 
             {activeTable.players.map((p) => {
-              const pos = seatPoint(p.seatIndex, activeTable.maxPlayers);
+              const pos = seatPoint(p.seatIndex, activeTable.maxPlayers, isMobile);
               const isTurn = activeTable.currentTurnPlayerId === p.id && isActivePhase;
               return (
                 <Seat
@@ -865,7 +884,7 @@ export function TablePage() {
               activeTable.players
                 .filter((p) => p.currentBet > 0)
                 .map((p) => {
-                  const pos = betPoint(seatPoint(p.seatIndex, activeTable.maxPlayers));
+                  const pos = betPoint(seatPoint(p.seatIndex, activeTable.maxPlayers, isMobile));
                   return (
                     <div
                       key={`bet-${p.id}-${activeTable.handNumber}-${activeTable.phase}-${p.currentBet}`}
@@ -1286,13 +1305,10 @@ export function TablePage() {
           </div>
         </div>
 
-        <aside className="panel sticky top-[66px] hidden h-[calc(100vh-82px)] w-[290px] shrink-0 flex-col overflow-hidden lg:flex">
-          <ChatPanel chats={chats} events={activeTable.events} readOnly={spectating} />
-        </aside>
       </div>
 
       {chatOpen && (
-        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm lg:hidden">
+        <div className="fixed inset-0 z-50 flex justify-end bg-black/60 backdrop-blur-sm">
           <div className="panel m-2 flex w-[88vw] max-w-[360px] flex-col overflow-hidden">
             <div className="flex items-center justify-end border-b border-[var(--line)] px-3 py-2">
               <button

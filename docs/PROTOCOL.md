@@ -1,4 +1,4 @@
-# 接口与实时协议（PROTOCOL）v1.7
+# 接口与实时协议（PROTOCOL）v1.8
 
 ## 1. 通用
 - Base URL：`/api`（开发环境 Vite 代理到后端 `http://127.0.0.1:4000`）。
@@ -233,6 +233,7 @@
 ```
 
 > v1.7 为纯前端牌面、筹码、动画与音效细节迭代，不新增或修改任何 REST / Socket 协议字段与事件。
+> v1.8 为纯前端牌桌尺寸与牌面/筹码清晰化迭代，不新增或修改任何 REST / Socket 协议字段与事件。
 
 ### v1.6 协议要点摘要（电脑陪玩）
 - 电脑玩家仅出现在公开现金牌桌（`AUTO_BOTS_ENABLED=true`），ID 前缀 `bot:<roomId>:`；`ClientPlayer.isBot` / 结算 `showdown[].isBot` / `RoomSummary.botCount` / `HandDetail` 玩家 `isBot` 标识电脑；`hand_participants`、`user_stats`、钱包与积分流水不包含电脑。
