@@ -53,6 +53,7 @@ import { computeCollusionRisk, type CollusionHandInput } from './risk';
 import { RoomManager, type CreateRoomInput } from './roomManager';
 import { generateOtp, sha256, signToken, verifyToken } from './security';
 import { TournamentService, type CreateTournamentInput } from './tournaments';
+import { ensureDailyChipGrant } from './wallet';
 
 export interface DbUser {
   id: string;
@@ -99,6 +100,7 @@ interface UserRow {
   equipped_title: string | null;
   equipped_theme: string | null;
   created_at: Date | string;
+  needs_daily_grant?: boolean;
 }
 
 function mapUserRow(row: UserRow, levelName: string): PublicUser {
@@ -371,13 +373,18 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const payload = verifyToken(header.slice(7), config.jwtSecret);
     if (!payload) throw new HttpError(401, '登录已过期，请重新登录');
     const res = await pool.query<UserRow>(
-      `SELECT id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at
+      `SELECT id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at,
+              (last_daily_grant_day IS DISTINCT FROM (NOW() AT TIME ZONE 'Asia/Shanghai')::date) AS needs_daily_grant
          FROM users WHERE id = $1`,
       [payload.sub],
     );
     const row = res.rows[0];
     if (!row) throw new HttpError(401, '用户不存在，请重新登录');
     if (row.banned) throw new HttpError(403, '账号已被封禁');
+    if (row.needs_daily_grant) {
+      const balance = await ensureDailyChipGrant(pool, row.id, config.dailyChips);
+      if (balance !== null) row.balance = String(balance);
+    }
     req.authUser = mapDbUser(row, points.levelName(row.level));
   });
 
@@ -526,13 +533,13 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       .parse(req.body);
     requireAcceptedTerms(body.acceptedTerms);
     const id = randomUUID();
-    const res = await pool.query<UserRow>(
+    await pool.query(
       `INSERT INTO users (id, kind, identifier, display_name, avatar, role, balance, terms_accepted_at, terms_version)
-       VALUES ($1, 'guest', NULL, $2, $3, 'player', $4, NOW(), $5)
-       RETURNING id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at`,
-      [id, body.displayName, randomAvatar(), config.startingChips, TERMS_VERSION],
+       VALUES ($1, 'guest', NULL, $2, $3, 'player', 0, NOW(), $4)`,
+      [id, body.displayName, randomAvatar(), TERMS_VERSION],
     );
-    return issueAuth(res.rows[0]);
+    await ensureDailyChipGrant(pool, id, config.dailyChips);
+    return issueAuth(await fetchUser(id));
   });
 
   app.post('/api/auth/request-otp', async (req) => {
@@ -622,13 +629,15 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       const displayName = body.displayName ?? `玩家${namePart || identifier.slice(-4)}`;
       const inserted = await pool.query<UserRow>(
         `INSERT INTO users (id, kind, identifier, display_name, avatar, role, balance, terms_accepted_at, terms_version)
-         VALUES ($1, 'registered', $2, $3, $4, $5, $6, NOW(), $7)
+         VALUES ($1, 'registered', $2, $3, $4, $5, 0, NOW(), $6)
          RETURNING id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at`,
-        [randomUUID(), identifier, displayName, randomAvatar(), isAdmin ? 'admin' : 'player', config.startingChips, TERMS_VERSION],
+        [randomUUID(), identifier, displayName, randomAvatar(), isAdmin ? 'admin' : 'player', TERMS_VERSION],
       );
       row = inserted.rows[0];
     }
     if (row.banned) throw new HttpError(403, '账号已被封禁');
+    await ensureDailyChipGrant(pool, row.id, config.dailyChips);
+    row = await fetchUser(row.id);
     await trackLoginDevice(
       { id: row.id, kind: row.kind },
       readDeviceId(req),
@@ -640,6 +649,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
 
   // ---------- Me ----------
   app.get('/api/me', async (req) => {
+    await ensureDailyChipGrant(pool, req.authUser!.id, config.dailyChips);
     const row = await fetchUser(req.authUser!.id);
     return { user: mapDbUser(row, points.levelName(row.level)) };
   });
@@ -676,6 +686,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
 
   // ---------- Wallet ----------
   app.get('/api/wallet/ledger', async (req) => {
+    await ensureDailyChipGrant(pool, req.authUser!.id, config.dailyChips);
     const query = req.query as { limit?: string };
     const parsed = Number(query.limit ?? 50);
     const limit = Number.isFinite(parsed) ? Math.min(Math.max(Math.floor(parsed), 1), 200) : 50;
@@ -2387,13 +2398,17 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
       const payload = verifyToken(token, config.jwtSecret);
       if (!payload) return next(new Error('未登录或登录已过期'));
       const res = await pool.query<UserRow>(
-        `SELECT id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at
+        `SELECT id, kind, identifier, display_name, avatar, role, banned, balance, points, level, online_seconds, equipped_frame, equipped_title, equipped_theme, created_at,
+                (last_daily_grant_day IS DISTINCT FROM (NOW() AT TIME ZONE 'Asia/Shanghai')::date) AS needs_daily_grant
            FROM users WHERE id = $1`,
         [payload.sub],
       );
       const row = res.rows[0];
       if (!row) return next(new Error('用户不存在'));
       if (row.banned) return next(new Error('账号已被封禁'));
+      if (row.needs_daily_grant) {
+        await ensureDailyChipGrant(pool, row.id, config.dailyChips);
+      }
       const deviceId = normalizeDeviceId(
         typeof socket.handshake.auth?.deviceId === 'string' ? socket.handshake.auth.deviceId : undefined,
       );

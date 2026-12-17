@@ -267,7 +267,7 @@ export function LoginPage() {
                 />
               </div>
               <div className="text-xs text-[var(--text-2)]">
-                新用户赠送 10,000 虚拟筹码，仅用于娱乐。
+                每日首次进入赠送 2,000 虚拟筹码，当日输完不再补发，仅用于娱乐。
               </div>
               {error && <div className="field-error">{error}</div>}
               <button type="submit" className="btn btn-gold-fill btn-lg w-full" disabled={busy}>

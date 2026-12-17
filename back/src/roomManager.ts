@@ -30,7 +30,7 @@ import type { BlackjackManager } from './blackjackManager';
 import type { AppServer, AppSocket, Hub } from './hub';
 import type { OnlineUser, PointsService } from './points';
 import { generateRoomId, hashPassword, secureRng, verifyPassword } from './security';
-import { applyWalletDelta } from './wallet';
+import { applyWalletDelta, ensureDailyChipGrant } from './wallet';
 
 export interface CreateRoomInput {
   name?: string;
@@ -1365,6 +1365,7 @@ export class RoomManager {
       }
     }
 
+    await ensureDailyChipGrant(this.pool, user.id, this.config.dailyChips);
     const buyIn = payload.buyIn === undefined ? room.startingChips : Number(payload.buyIn);
     if (!Number.isInteger(buyIn) || buyIn < room.bigBlind || buyIn > room.startingChips) {
       return this.fail(socket, ack, `带入筹码需为 ${room.bigBlind} 至 ${room.startingChips} 的整数`);
@@ -1609,6 +1610,7 @@ export class RoomManager {
       return this.fail(socket, ack, '当前筹码已足够，无需补码');
     }
     const need = room.startingChips - p.stack;
+    await ensureDailyChipGrant(this.pool, user.id, this.config.dailyChips);
     try {
       await applyWalletDelta(this.pool, user.id, -need, 'rebuy', room.id);
     } catch (err) {

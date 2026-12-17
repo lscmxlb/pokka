@@ -5,6 +5,7 @@ import { createPool, runMigrations, type Pool } from './db';
 import { api, guestLogin, makeRoomBody, sleep } from './testUtils';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: false,
   autoNextHandMs: 60000,
   afkTimeoutLimit: 3,
@@ -238,10 +239,16 @@ describe('wallet, settings and admin API', () => {
 
   it('wallet ledger, stats and public settings for a fresh user', async () => {
     const user = await guestLogin(baseUrl, '新玩家');
-    const ledger = await api<{ balance: number; entries: unknown[] }>(baseUrl, 'GET', '/api/wallet/ledger', user.token);
+    const ledger = await api<{ balance: number; entries: Array<{ reason: string; delta: number }> }>(
+      baseUrl,
+      'GET',
+      '/api/wallet/ledger',
+      user.token,
+    );
     expect(ledger.status).toBe(200);
     expect(ledger.body.balance).toBe(10000);
-    expect(ledger.body.entries).toEqual([]);
+    expect(ledger.body.entries).toHaveLength(1);
+    expect(ledger.body.entries[0]).toMatchObject({ reason: 'daily_grant', delta: 10000 });
 
     const stats = await api<{ handsPlayed: number; netChips: number }>(baseUrl, 'GET', '/api/stats', user.token);
     expect(stats.status).toBe(200);

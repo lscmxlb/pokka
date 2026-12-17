@@ -14,7 +14,7 @@ export interface Config {
   jwtExpiresIn: string;
   allowOtpDev: boolean;
   adminIdentifiers: string[];
-  startingChips: number;
+  dailyChips: number;
   otpTtlSec: number;
   otpRateLimitSec: number;
   autoNextHandMs: number;
@@ -52,7 +52,7 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter(Boolean),
-    startingChips: Number(process.env.STARTING_CHIPS ?? 10000),
+    dailyChips: Number(process.env.DAILY_CHIPS ?? 2000),
     otpTtlSec: Number(process.env.OTP_TTL_SEC ?? 300),
     otpRateLimitSec: Number(process.env.OTP_RATE_LIMIT_SEC ?? 60),
     autoNextHandMs: Number(process.env.AUTO_NEXT_HAND_MS ?? 5000),

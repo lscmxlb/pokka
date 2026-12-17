@@ -75,6 +75,7 @@ export const BLACKJACK_PHASE_LABEL: Record<string, string> = {
 };
 
 export const REASON_LABEL: Record<string, string> = {
+  daily_grant: '每日赠送',
   buy_in: '买入筹码',
   rebuy: '补码',
   cash_out: '离桌结算',

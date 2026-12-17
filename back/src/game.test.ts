@@ -13,6 +13,7 @@ import {
 import type { ClientTableState } from '@poker/protocol';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: false,
   autoNextHandMs: 60000,
   afkTimeoutLimit: 3,
@@ -313,7 +314,7 @@ describe('realtime table gameplay', () => {
     expect(walletAfterLeave.balance).toBe(walletAfterRebuy.balance + 2000);
     expect(walletAfterLeave.entries[0]).toMatchObject({ delta: 2000, reason: 'cash_out' });
     const ledgerSum = walletAfterLeave.entries.reduce((sum, e) => sum + e.delta, 0);
-    expect(10000 + ledgerSum).toBe(walletAfterLeave.balance);
+    expect(ledgerSum).toBe(walletAfterLeave.balance);
 
     const winnerLeave = await winnerC.leave();
     expect(winnerLeave.ok).toBe(true);
@@ -400,7 +401,7 @@ describe('realtime table gameplay', () => {
     const reasons = leaverWallet.entries.map((e) => e.reason);
     expect(reasons).toContain('buy_in');
     expect(reasons).toContain('cash_out');
-    expect(10000 + leaverWallet.entries.reduce((sum, e) => sum + e.delta, 0)).toBe(leaverWallet.balance);
+    expect(leaverWallet.entries.reduce((sum, e) => sum + e.delta, 0)).toBe(leaverWallet.balance);
     expect(leaverWallet.balance).toBeLessThan(10000);
 
     const history = await api<{ hands: unknown[] }>(baseUrl, 'GET', '/api/history', stayingC === hostC ? hostUser.token : leaverUser.token);
@@ -476,7 +477,7 @@ describe('realtime table gameplay', () => {
     const reasons = hostWallet.entries.map((e) => e.reason);
     expect(reasons).toContain('buy_in');
     expect(reasons).toContain('cash_out');
-    expect(10000 + hostWallet.entries.reduce((sum, e) => sum + e.delta, 0)).toBe(hostWallet.balance);
+    expect(hostWallet.entries.reduce((sum, e) => sum + e.delta, 0)).toBe(hostWallet.balance);
     expect(hostWallet.balance).toBeLessThan(10000);
   }, 20000);
 

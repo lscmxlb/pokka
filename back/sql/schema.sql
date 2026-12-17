@@ -332,3 +332,7 @@ CREATE TABLE IF NOT EXISTS blackjack_round_participants (
 );
 CREATE INDEX IF NOT EXISTS idx_blackjack_round_participants_user
   ON blackjack_round_participants (user_id, round_id DESC);
+
+-- ============ v1.9.7: Daily chip grant ============
+
+ALTER TABLE users ADD COLUMN IF NOT EXISTS last_daily_grant_day DATE;

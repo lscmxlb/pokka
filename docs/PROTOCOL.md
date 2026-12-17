@@ -33,7 +33,7 @@
 ### 钱包
 | 方法 | 路径 | 响应 |
 |---|---|---|
-| GET | `/api/wallet/ledger?limit=50` | `{balance, entries:[{id, delta, balanceAfter, reason, refId, createdAt}]}` |
+| GET | `/api/wallet/ledger?limit=50` | `{balance, entries:[{id, delta, balanceAfter, reason, refId, createdAt}]}`；请求会触发每日筹码检查，若当日尚未发放则先原子发放 `DAILY_CHIPS`（默认 2000）并记入 `daily_grant` 流水（`refId` 为 `YYYY-MM-DD`） |
 
 ### 房间
 | 方法 | 路径 | 请求 | 响应 |

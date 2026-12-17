@@ -13,6 +13,7 @@ import type {
   BlackjackActionPayload,
   ClientBlackjackPlayer,
   ClientBlackjackState,
+  PublicUser,
   RoomSummary,
 } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
@@ -1496,6 +1497,7 @@ function BlackjackJoinPanel({
   onBack: () => void;
 }) {
   const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
   const connected = useTableStore((s) => s.connected);
   const navigate = useNavigate();
   const [buyIn, setBuyIn] = useState(0);
@@ -1506,6 +1508,18 @@ function BlackjackJoinPanel({
   useEffect(() => {
     if (room) setBuyIn(room.startingChips);
   }, [room?.id, room?.startingChips]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ user: PublicUser }>('/me')
+      .then((res) => {
+        if (!cancelled) setUser(res.user);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setUser]);
 
   if (loading) {
     return (

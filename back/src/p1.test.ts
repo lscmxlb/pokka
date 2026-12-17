@@ -6,6 +6,7 @@ import { createPool, runMigrations, type Pool } from './db';
 import { api, guestLogin, TestClient, waitUntil } from './testUtils';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: false,
   autoNextHandMs: 60000,
   afkTimeoutLimit: 3,

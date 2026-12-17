@@ -5,6 +5,7 @@ import { createPool, runMigrations, type Pool } from './db';
 import { api, guestLogin, makeRoomBody, sleep, TestClient } from './testUtils';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: true,
   botActionDelayMs: 25,
   autoNextHandMs: 1000,

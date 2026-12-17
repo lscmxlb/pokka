@@ -1,6 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import type { ChatMessage, ClientTableState, RoomSummary } from '@poker/protocol';
+import type { ChatMessage, ClientTableState, PublicUser, RoomSummary } from '@poker/protocol';
 import { api, errorMessage } from '../lib/api';
 import { formatChips, formatSigned, formatTime, PHASE_LABEL, phaseBadge } from '../lib/format';
 import { useAuthStore } from '../store/auth';
@@ -1541,6 +1541,7 @@ function JoinPanel({
   onBack: () => void;
 }) {
   const user = useAuthStore((s) => s.user);
+  const setUser = useAuthStore((s) => s.setUser);
   const connected = useTableStore((s) => s.connected);
   const navigate = useNavigate();
   const [buyIn, setBuyIn] = useState(0);
@@ -1551,6 +1552,18 @@ function JoinPanel({
   useEffect(() => {
     if (room) setBuyIn(room.startingChips);
   }, [room?.id, room?.startingChips]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api<{ user: PublicUser }>('/me')
+      .then((res) => {
+        if (!cancelled) setUser(res.user);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [setUser]);
 
   if (loading) {
     return (

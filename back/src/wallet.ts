@@ -49,3 +49,30 @@ export async function applyWalletDelta(
 ): Promise<number> {
   return withTransaction(pool, (client) => applyWalletDeltaTx(client, userId, delta, reason, refId));
 }
+
+/**
+ * Credits the once-per-day virtual chip allowance (Asia/Shanghai calendar day).
+ * Returns the new balance when granted, or null if already granted today.
+ */
+export async function ensureDailyChipGrant(pool: Pool, userId: string, amount: number): Promise<number | null> {
+  if (!Number.isInteger(amount) || amount <= 0) return null;
+  return withTransaction(pool, async (client) => {
+    const update = await client.query<{ balance: string; grant_day: string }>(
+      `UPDATE users
+          SET balance = balance + $2,
+              last_daily_grant_day = (NOW() AT TIME ZONE 'Asia/Shanghai')::date
+        WHERE id = $1
+          AND last_daily_grant_day IS DISTINCT FROM (NOW() AT TIME ZONE 'Asia/Shanghai')::date
+        RETURNING balance, last_daily_grant_day::text AS grant_day`,
+      [userId, amount],
+    );
+    if (update.rowCount === 0) return null;
+    const balance = Number(update.rows[0].balance);
+    await client.query(
+      `INSERT INTO wallet_ledger (user_id, delta, balance_after, reason, ref_id)
+       VALUES ($1, $2, $3, 'daily_grant', $4)`,
+      [userId, amount, balance, update.rows[0].grant_day],
+    );
+    return balance;
+  });
+}

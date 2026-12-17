@@ -12,6 +12,7 @@ import { computeCollusionRisk } from './risk';
 import { api, guestLogin, sleep, TestClient, waitUntil } from './testUtils';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: false,
   autoNextHandMs: 1500,
   afkTimeoutLimit: 3,
@@ -426,6 +427,7 @@ describe('P2 tournaments', () => {
       [player.user.id],
     );
     expect(ledger.rows.map((r) => [r.reason, Number(r.delta)])).toEqual([
+      ['daily_grant', 10000],
       ['tournament_buyin', -100],
       ['tournament_refund', 100],
       ['tournament_buyin', -100],
@@ -600,6 +602,7 @@ describe('P2 tournaments', () => {
       [solo.user.id],
     );
     expect(soloLedger.rows.map((r) => [r.reason, Number(r.delta)])).toEqual([
+      ['daily_grant', 10000],
       ['tournament_buyin', -100],
       ['tournament_refund', 100],
     ]);

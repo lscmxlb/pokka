@@ -8,6 +8,7 @@ import { api, guestLogin, makeRoomBody, sleep, TestClient } from './testUtils';
 import type { ClientTableState, HandDetail, HandSummary } from '@poker/protocol';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: false,
   autoNextHandMs: 60000,
   afkTimeoutLimit: 3,

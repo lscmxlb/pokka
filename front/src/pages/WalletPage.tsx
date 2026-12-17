@@ -94,7 +94,9 @@ export function WalletPage() {
                         className={`badge ${
                           e.reason === 'buy_in' || e.reason === 'rebuy'
                             ? 'badge-gold'
-                            : e.reason === 'cash_out' || e.reason === 'refund'
+                            : e.reason === 'daily_grant' ||
+                                e.reason === 'cash_out' ||
+                                e.reason === 'refund'
                               ? 'badge-green'
                               : ''
                         }`}

@@ -13,6 +13,7 @@ import {
 } from './testUtils';
 
 const TEST_CONFIG = {
+  dailyChips: 10000,
   autoBotsEnabled: false,
   autoNextHandMs: 60000,
   afkTimeoutLimit: 3,
@@ -760,7 +761,8 @@ describe('points, levels and rankings', () => {
       player.token,
     );
     expect(wallet.body.balance).toBe(10000);
-    expect(wallet.body.entries).toHaveLength(0);
+    expect(wallet.body.entries).toHaveLength(1);
+    expect(wallet.body.entries[0]).toMatchObject({ reason: 'daily_grant', delta: 10000 });
 
     const itemsState = await api<ItemsState>(baseUrl, 'GET', '/api/items', player.token);
     expect(itemsState.body.owned).toContain('points_frame');

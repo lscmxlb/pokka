@@ -57,8 +57,8 @@
 - 补码：`allowRebuy` 开启时，玩家可在非行动阶段（waiting/showdown）补满至 `startingChips`，从钱包扣款写 `rebuy` 流水。
 
 ### 2.4 钱包与统计
-- 新用户初始 10000 虚拟筹码。
-- 所有变动入 `wallet_ledger`：`buy_in`、`rebuy`、`cash_out`、`item_purchase`、`tournament_buyin`、`tournament_refund`、`tournament_prize`、`admin_adjust`（后台预留），每笔记录变动额与变动后余额，事务内 `SELECT ... FOR UPDATE` 保证一致。
+- 每日首次进入赠送筹码（v1.9.7）：游客与注册用户在新账号创建或每个自然日（按 `Asia/Shanghai` 时区）首次访问/登录/进入牌桌时，由服务端原子发放一次 `DAILY_CHIPS`（默认 2000）虚拟筹码，记录在 `wallet_ledger`（`reason='daily_grant'`，`ref_id` 为发放日期 `YYYY-MM-DD`），并以 `users.last_daily_grant_day` 标记当日已发放。钱包为全平台共享的单一余额：当天这 2,000 筹码在任意牌桌输完或消费后，余额为 0，进入任何其他房间/补码/竞技场均按余额不足拒绝，不会再次发放；到下一个自然日首次进入时才会重新发放 2,000。同一用户并发请求通过条件更新与行锁保证当日只发放一次。
+- 所有变动入 `wallet_ledger`：`daily_grant`、`buy_in`、`rebuy`、`cash_out`、`item_purchase`、`tournament_buyin`、`tournament_refund`、`tournament_prize`、`admin_adjust`（后台预留），每笔记录变动额与变动后余额，事务内余额条件更新/行锁保证一致；`daily_grant` 在钱包页显示为「每日赠送」。
 - 个人统计（`GET /api/stats`）：完成手数、参与摊牌胜场、净赢筹码（钱包+桌上筹码变化口径由流水统计：cash_out+当前桌上筹码-buy_in-rebuy，简化按已结算手牌结果累计净额）。
 
 ### 2.5 牌局历史、回放与牌谱分享
@@ -254,3 +254,10 @@
 - 推筹码音效（`playChipPushSound`）：下注/加注筹码前推时触发——先是一段绒面滑行扫频（420→1250Hz 与 900→2100Hz），随后 3–5 声轻落筹码碰撞（约 1750–2170Hz，逐渐减弱），尾部以 520→300Hz 低通噪声收住，整体约 0.33 秒。
 - 收筹码音效（`playChipCollectSound`）：下注区归池或摊牌派彩时触发——短促扒拢噪声（650→1650Hz）叠加 7 声由低到高、节奏逐渐加快的筹码碰撞级联（约 1480Hz 起逐声升高），末尾以 620Hz/930Hz 柔和余韵收尾，整体约 0.66 秒，与推筹码的“滑行+少量落定”听感明显区分。
 - 调用映射：德州扑克下注前推与 21 点加注使用 `playChipPushSound`；德州进入下一街归池、摊牌派彩与 21 点结算使用 `playChipCollectSound`；保留 `playCollectSound` 别名与 `playChipDropSound` 兼容导出，`SoundName` 增加 `push`。
+
+### 2.26 每日筹码发放规则修正（v1.9.7）
+- 移除旧的全平台统一 `STARTING_CHIPS` 新用户初始 10000 逻辑，改为 `DAILY_CHIPS`（默认 2000）每日首次进入发放。
+- 服务端 `ensureDailyChipGrant` 以 `Asia/Shanghai` 自然日判断，原子更新 `users.balance` 与 `last_daily_grant_day` 并写入 `daily_grant` 钱包流水；当日已发放时直接返回 `null`，不会重复入账。
+- 发放触发点覆盖：游客登录、验证码新用户创建/登录、REST 鉴权中间件（含 `/api/me`、`/api/wallet/ledger`）、Socket 鉴权、德州 `table:join`/`table:rebuy`、21 点 `join`/`rebuy`，确保用户在任何入口进入时都只按自然日发放一次。
+- 前端同步：登录页与用户协议说明每日 2,000、当日输完不再补发；钱包流水新增「每日赠送」绿色徽标；德州/21 点入座面板挂载时刷新 `/api/me`，显示最新全局余额；环境变量 `DAILY_CHIPS` 替代 `STARTING_CHIPS`。
+- 自动测试：新增 `back/src/daily.test.ts` 2 个集成用例，覆盖游客与注册新用户发放 2,000、重复访问/重连不重复发放、当日全下输光后进入其他新房间被拒且不补发、模拟次日仅再发放一次。既有功能测试通过显式配置 `dailyChips: 10000` 保持原断言语义。
