@@ -139,6 +139,8 @@
 
 ## 变更记录
 
+- 2026-12-17：v1.9 21 点已部署至 `https://dezhou.top66.net`。部署前备份生产数据库 `poker_platform_20261217_162929.sql`，同步源码并更新生产 `Dockerfile` 复制 `@poker/blackjack` 包清单，重建并重启 `dezhou-backend`（启动迁移自动应用 `blackjack_rounds` / `blackjack_round_participants` / `rooms.game_type/min_bet/max_bet`），同步前端 `front/dist`（含 `BlackjackTable3D` 懒加载分包）；线上 headless Chromium 冒烟验证大厅 21 点筛选、创建 21 点房间、入座、3D 荷官牌桌渲染与下注发牌、2D/3D 切换、停牌结算与历史页 21 点记录（1 局落败 -10）均正常，控制台无错误；清理冒烟数据前再次备份 `poker_platform_20261217_163226.sql`，已删除 2 个冒烟房间、2 名游客、4 条 21 点局记录及对应流水并复核接口健康。
+
 - 2026-12-17：v1.9 21 点（Blackjack）完成全阶段开发：新增规则引擎包 `back/packages/blackjack` 与服务端权威 `BlackjackManager`（2–7 人同桌各自对战庄家，6 副牌、S17、Blackjack 3:2、要牌/停牌/加倍/分牌最多 2 手且分 A 仅补 1 张、和局退注；公开房可配电脑、私密房密码/邀请；仅虚拟筹码，钱包与积分幂等结算）；数据库新增 `blackjack_rounds`、`blackjack_round_participants` 与 `rooms.game_type/min_bet/max_bet`；新增 `GET /api/history/blackjack` 与详情接口、管理后台合并展示与关闭 21 点房间；前端大厅支持 21 点筛选与创建（修复数字输入 step 导致无法提交）、`RoomPage` 按房型渲染、2D 原创女性荷官牌桌、懒加载 Three.js 3D 牌桌 `BlackjackTable3D`（修复 2D/3D 座位重复渲染、3D 名牌过大、移动端滚动与相机距离导致的荷官裁切、移动端 2D 座位重叠）、历史页 21 点标签与详情；新增 21 点引擎 7 个与后端集成 3 个用例，全量 12 个测试文件通过（按维度：德州引擎 16；21 点引擎 7；API 5；实时对局 5；积分道具 5；P1 7；P2 6；P3 5；电脑陪玩 4；21 点集成 3；前端 3D 能力检测 4；前端牌面与筹码 5），类型检查与前端构建通过，桌面/移动端 2D 与 3D 截图走查通过。
 
 - 2026-12-17：v1.8.1 3D 牌面与筹码精修（经典四色）完成并已部署至 `https://dezhou.top66.net`：3D 牌面贴图按 2D 规范重绘（暗红/墨黑、大号角标与点数、A 居中、J/Q/K 单线框 + 英文名、深绿牌背）；3D 筹码减薄并重做为经典四色（1 象牙白 / 5 红 / 25 绿 / 100 黑 / 500 蓝 / 1K 香槟金）+ 金环 + 象牙内标 + 6 处镶边 + 陶土质感，引入环境光照、接触阴影、底座金环与绒面细纹；2D 筹码色板同步经典四色；类型检查、前端构建、前端 9 个单测与全量 10 个测试文件分维度通过；本地与线上 headless Chromium 走查通过，线上无报错，部署前后均备份生产数据库，冒烟产生的 3 个房间、3 名游客与 6 条流水已清理。
