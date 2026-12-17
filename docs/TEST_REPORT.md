@@ -377,6 +377,12 @@ npm run build       # Web 生产构建 + Server 构建前类型检查
 - 本地走查（390×844 与 844×390，headless Chromium + SwiftShader）：21 点竖屏 3D 底部大牌面清晰显示手牌（如 J♥8♣ / A♦Q♥），3D 牌桌玩家牌与庄家牌明显放大；点击「横屏」后 `body.force-landscape` 生效、布局宽高 844×390、按钮变为「退出横屏」且可正常退出；强制横屏与自然横屏 21 点/德州 3D 截图确认荷官、牌桌、座位与筹码完整无裁切；21 点 2D 竖屏布局无回退；桌面 1440×980 21 点 3D 正常且不显示横屏按钮；全程 console/pageerror 与 4xx/5xx 均为 0。
 - 回归：`npm run typecheck`、`npm run build --workspace front` 通过；停止本地 dev 后端并清空本地测试库后 `npx vitest run` 12 个测试文件 72 个用例全部通过。
 
+### 3.20 v1.9.4 线上部署冒烟验证
+
+- 部署：同步 `front/src`、`docs`、`README.md` 与 `front/dist` 至生产 `/www/wwwroot/dezhou/repo`；首页引用 `assets/index-ejcTLz5h.js` / `assets/index-CocGNkQT.css` 且均返回 200，`/api/health` 返回 `{"ok":true}`。本次仅前端变更，后端无需重建。
+- 冒烟：headless Chromium 线上 390×844 竖屏创建 21 点公开房并入座下注，3D 牌桌牌面与荷官正常显示，底部「我的手牌」大牌面清晰展示手牌（J♠7♥，17 点），页面无元素缺失；点击头部「横屏」按钮后 `body.force-landscape` 生效（布局宽 844×390，物理视口 390×844），按钮变为「退出横屏」，旋转视图截图确认荷官、牌桌、座位与筹码完整无裁切；再次点击恢复非横屏并移除类。全程 console/pageerror 与 4xx/5xx 均为 0。
+- 清理：清理前备份 `poker_platform_20261217_185826.sql`，删除冒烟房间、游客及其钱包流水后复核 rooms/rounds/users/wallet/points 残留均为 0，`/api/health` 保持 `{"ok":true}`。
+
 ## 4. 缺陷修复记录
 
 | # | 问题 | 原因 | 修复 | 验证 |
