@@ -58,6 +58,9 @@ export function HandDetailView({
               <div className="min-w-0">
                 <div className="flex items-center gap-1.5">
                   <span className="truncate font-medium text-[var(--text-0)]">{p.name}</span>
+                  {p.isBot && (
+                    <span className="badge badge-purple !px-1.5 !py-0 !text-[10px]">电脑</span>
+                  )}
                   {isMe && <span className="badge badge-gold !px-1.5 !py-0 !text-[10px]">我</span>}
                   {p.folded && <span className="badge !px-1.5 !py-0 !text-[10px]">弃牌</span>}
                   {winners.has(p.userId) && (

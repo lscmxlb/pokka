@@ -28,6 +28,8 @@ export interface Config {
   otpDeliveryUrl: string | null;
   otpDeliveryToken: string | null;
   otpDeliveryTimeoutMs: number;
+  autoBotsEnabled: boolean;
+  botActionDelayMs: number;
 }
 
 function parseBool(v: string | undefined, fallback: boolean): boolean {
@@ -64,6 +66,8 @@ export function loadConfig(overrides: Partial<Config> = {}): Config {
     otpDeliveryUrl: process.env.OTP_DELIVERY_URL?.trim() || null,
     otpDeliveryToken: process.env.OTP_DELIVERY_TOKEN?.trim() || null,
     otpDeliveryTimeoutMs: Number(process.env.OTP_DELIVERY_TIMEOUT_MS ?? 5000),
+    autoBotsEnabled: parseBool(process.env.AUTO_BOTS_ENABLED, true),
+    botActionDelayMs: Number(process.env.BOT_ACTION_DELAY_MS ?? 900),
   };
   return { ...config, ...overrides };
 }

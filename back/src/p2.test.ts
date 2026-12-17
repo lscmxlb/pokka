@@ -12,6 +12,7 @@ import { computeCollusionRisk } from './risk';
 import { api, guestLogin, sleep, TestClient, waitUntil } from './testUtils';
 
 const TEST_CONFIG = {
+  autoBotsEnabled: false,
   autoNextHandMs: 1500,
   afkTimeoutLimit: 3,
   otpRateLimitSec: 1,

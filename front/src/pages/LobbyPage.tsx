@@ -216,7 +216,7 @@ export function LobbyPage() {
             <span className="text-[var(--gold)]">{sortedRooms.length}</span> 桌在线
           </h1>
           <p className="mt-1 text-sm text-[var(--text-1)]">
-            选择公开牌桌加入，或用好友分享的房号进入私密牌局。
+            选择公开牌桌加入，或用好友分享的房号进入私密牌局。公开牌桌入座后自动安排至少 3 名电脑陪玩。
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -381,6 +381,9 @@ export function LobbyPage() {
                 <div className="mt-4 flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5 text-[11px] text-[var(--text-2)]">
                     {room.allowRebuy && <span className="badge !py-0">可补码</span>}
+                    {room.botCount > 0 && (
+                      <span className="badge badge-purple !py-0">电脑 {room.botCount}</span>
+                    )}
                     <span>{formatTime(room.createdAt)} 创建</span>
                   </div>
                   <div className="flex items-center gap-1.5">
@@ -704,7 +707,7 @@ function BookingModal({
               value={maxPlayers}
               onChange={(e) => setMaxPlayers(Number(e.target.value))}
             >
-              {MAX_PLAYERS_OPTIONS.map((n) => (
+              {MAX_PLAYERS_OPTIONS.filter((n) => isPrivate || n >= 4).map((n) => (
                 <option key={n} value={n}>
                   {n} 人
                 </option>
@@ -745,13 +748,21 @@ function BookingModal({
               type="checkbox"
               className="h-4 w-4 accent-[#d4a853]"
               checked={isPrivate}
-              onChange={(e) => setIsPrivate(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setIsPrivate(next);
+                if (!next && maxPlayers < 4) setMaxPlayers(4);
+              }}
             />
             私密牌桌（不显示在大厅）
           </label>
         </div>
 
         <div className="rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs leading-5 text-[var(--text-2)]">
+          {isPrivate
+            ? '私密牌桌不安排电脑陪玩。'
+            : '公开牌桌入座后自动安排至少 3 名电脑陪玩，至少需要 4 个座位。'}
+          <br />
           到点后系统会自动以你的名义创建牌桌，并通过站内消息提醒你进入；预约开始前可随时取消。
         </div>
 
@@ -897,7 +908,7 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
               value={maxPlayers}
               onChange={(e) => setMaxPlayers(Number(e.target.value))}
             >
-              {MAX_PLAYERS_OPTIONS.map((n) => (
+              {MAX_PLAYERS_OPTIONS.filter((n) => isPrivate || n >= 4).map((n) => (
                 <option key={n} value={n}>
                   {n} 人
                 </option>
@@ -938,10 +949,20 @@ function CreateRoomModal({ onClose }: { onClose: () => void }) {
               type="checkbox"
               className="h-4 w-4 accent-[#d4a853]"
               checked={isPrivate}
-              onChange={(e) => setIsPrivate(e.target.checked)}
+              onChange={(e) => {
+                const next = e.target.checked;
+                setIsPrivate(next);
+                if (!next && maxPlayers < 4) setMaxPlayers(4);
+              }}
             />
             私密房间（不显示在大厅）
           </label>
+        </div>
+
+        <div className="rounded-lg border border-white/[0.06] bg-black/20 px-3 py-2 text-xs leading-5 text-[var(--text-2)]">
+          {isPrivate
+            ? '私密房间不安排电脑陪玩，适合好友约局。'
+            : '公开牌桌入座后自动安排至少 3 名电脑陪玩，至少需要 4 个座位；电脑筹码不计入玩家资产、积分与排行。'}
         </div>
 
         {isPrivate && (

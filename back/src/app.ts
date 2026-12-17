@@ -272,6 +272,7 @@ interface StoredHandPlayer {
   endStack: number;
   delta: number;
   handLabel: string | null;
+  isBot?: boolean;
 }
 
 interface HandRow {
@@ -489,6 +490,7 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
         endStack: p.endStack,
         delta: p.delta,
         handLabel: p.handLabel,
+        isBot: Boolean(p.isBot),
       };
     });
     return {
@@ -773,6 +775,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     if (password && !isPrivate) {
       throw new HttpError(400, '只有私密房间可以设置密码');
     }
+    if (config.autoBotsEnabled && !isPrivate && body.maxPlayers < 4) {
+      throw new HttpError(400, '公开牌桌至少需要 4 个座位（含 3 名电脑陪玩）');
+    }
     const input: CreateRoomInput = {
       name: body.name,
       smallBlind: body.smallBlind,
@@ -855,6 +860,9 @@ export async function createApp(options: CreateAppOptions = {}): Promise<AppCont
     const bigBlind = body.smallBlind * 2;
     if (body.startingChips < bigBlind * 20) {
       throw new HttpError(400, `初始筹码必须不少于大盲的 20 倍（至少 ${bigBlind * 20}）`);
+    }
+    if (config.autoBotsEnabled && !(body.isPrivate ?? false) && body.maxPlayers < 4) {
+      throw new HttpError(400, '公开牌桌至少需要 4 个座位（含 3 名电脑陪玩）');
     }
     const conflict = await pool.query(
       `SELECT id FROM room_bookings

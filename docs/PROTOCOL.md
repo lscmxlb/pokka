@@ -1,4 +1,4 @@
-# 接口与实时协议（PROTOCOL）v1.5
+# 接口与实时协议（PROTOCOL）v1.6
 
 ## 1. 通用
 - Base URL：`/api`（开发环境 Vite 代理到后端 `http://127.0.0.1:4000`）。
@@ -43,7 +43,9 @@
 | GET | `/api/rooms/:id` | - | `{room}` |
 | DELETE | `/api/rooms/:id` | - | `{ok}`（房主或管理员） |
 
-`RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, spectatorCount, hostId, hostName, kind: 'cash'|'tournament', tournamentId: string|null, createdAt}`。`spectatorCount` 为当前通过 `table:spectate` 观战该房间的 Socket 连接数（每人多标签连接分别计数）。
+`RoomSummary`: `{id, name, smallBlind, bigBlind, startingChips, maxPlayers, turnTimeoutSec, allowRebuy, isPrivate, status, playerCount, spectatorCount, botCount, hostId, hostName, kind: 'cash'|'tournament', tournamentId: string|null, createdAt}`。`spectatorCount` 为当前通过 `table:spectate` 观战该房间的 Socket 连接数（每人多标签连接分别计数）；`botCount` 为房间内当前电脑玩家人数，`playerCount` 含电脑人数（`ClientTableState.players` 中 `isBot=true` 的条目）。
+
+`POST /api/rooms` 与 `POST /api/bookings`：开启电脑陪玩（`AUTO_BOTS_ENABLED=true`，默认）且非私密房时要求 `maxPlayers >= 4`，否则返回 400「公开牌桌至少需要 4 个座位（含 3 名电脑陪玩）」。`HandDetail` 与 `HandPlayerRecord` 的玩家项新增 `isBot: boolean`（供历史回放展示「电脑」徽标）。
 
 `GET /api/rooms` 与大厅推送仅包含 `kind='cash'` 的公开房间；锦标赛房间为私密房间，不出现在公开列表。锦标赛房间调用 `DELETE /api/rooms/:id` 或后台 `POST /api/admin/rooms/:id/close` 返回 409「赛事牌桌请通过赛事管理操作」。
 
@@ -177,7 +179,7 @@
 ### 客户端 → 服务端
 | 事件 | 载荷 | 说明 |
 |---|---|---|
-| `table:join` | `{roomId, buyIn?, password?}` | 入座（自动扣款）/ 重连恢复；若当前用户在其他房间以观战身份连接，入座时先清理其观战登记 |
+| `table:join` | `{roomId, buyIn?, password?}` | 入座（自动扣款）/ 重连恢复；若当前用户在其他房间以观战身份连接，入座时先清理其观战登记；公开现金牌桌成功入座后服务端自动补足至少 3 名电脑玩家并推送 `table:toast`「已安排 N 名电脑玩家陪玩」 |
 | `table:spectate` | `{roomId}` | 观战（需登录）：仅公开现金牌桌（`kind='cash' && !isPrivate`），且当前用户未入座任何牌桌；否则返回错误。成功加入房间频道并推送含该视角的状态 |
 | `table:leave` | `{}` | 离桌结算；观战连接调用时退出观战并清理观战计数 |
 | `table:start` | `{roomId}` | 请求开始下一手（任意已入座玩家） |
@@ -213,6 +215,7 @@
   kind: 'cash'|'tournament', tournamentId: string|null, tournamentLevel: number|null, nextBlindUpAt: number|null,
   players: [{
     id, name, avatar, seatIndex, stack, currentBet, totalContributed,
+    isBot: boolean,                     // 是否为电脑陪玩
     folded, allIn, connected, pendingLeave,
     holeCards: string[]|null,          // 仅自己或摊牌时可见；观战视角恒为 null
     handLabel: string|null,            // 摊牌时
@@ -224,10 +227,15 @@
   yourTurn: boolean,                 // 观战视角恒为 false
   availableActions: { fold: boolean, check: boolean, call: boolean, callAmount: number,
                       raise: boolean, minRaiseTo: number, maxRaiseTo: number } | null, // 观战视角为 null
-  result: { showdown: [{playerId, name, holeCards, handLabel, won}], pots: [{amount, winners:[id]}], message } | null, // 观战视角 showdown[].holeCards 恒为 []
+  result: { showdown: [{playerId, name, isBot: boolean, holeCards, handLabel, won}], pots: [{amount, winners:[id]}], message } | null, // 观战视角 showdown[].holeCards 恒为 []
   serverNow: number
 }
 ```
+
+### v1.6 协议要点摘要（电脑陪玩）
+- 电脑玩家仅出现在公开现金牌桌（`AUTO_BOTS_ENABLED=true`），ID 前缀 `bot:<roomId>:`；`ClientPlayer.isBot` / 结算 `showdown[].isBot` / `RoomSummary.botCount` / `HandDetail` 玩家 `isBot` 标识电脑；`hand_participants`、`user_stats`、钱包与积分流水不包含电脑。
+- 电脑由服务端自动行动（`BOT_ACTION_DELAY_MS` 基础延迟），无需客户端发送 `table:action`；最后真人离桌或房间关闭时自动移除电脑。
+- 公开牌桌创建/预约在开启电脑陪玩时要求 `maxPlayers >= 4`。
 
 ### P3（v1.5）协议要点摘要
 - 观战：`ClientTableState.spectating` 为 `true` 时 `viewer=null`、`yourTurn=false`、`availableActions=null`、所有 `players[].holeCards=null`、摊牌 `result.showdown[].holeCards=[]`；观战者调用 `table:action` / `table:chat` / `table:start` / `table:rebuy` 均返回错误；仅公开现金牌桌允许观战，私密房与锦标赛房拒绝；观战者调用 `table:join` 成功入座时自动移除其观战登记并广播 `spectatorCount` 变化；断线、`table:leave`、房间关闭时清理观战登记（关闭时向观战者发送 `table:kicked`）。
@@ -259,3 +267,4 @@
 - 合规与投递：认证接口未传 `acceptedTerms: true` 返回 400；验证码投递 Webhook 失败返回 502 且本次验证码与限流键被清理，允许立即重试。
 - 俱乐部/举报/预约/赛事接口的越权与状态冲突分别返回 403/404/409；设备超限返回 403。
 - 锦标赛牌桌：非参赛玩家 `table:join` 被拒绝；`table:leave` 与 `table:rebuy` 返回错误（`table:chat` 允许）；管理员关房/删除房间返回 409「赛事牌桌请通过赛事管理操作」；赛事结束/淘汰必须通过 `table:kicked` 与 `tournament:finished` 明确通知客户端，避免停留旧牌桌。
+- 电脑陪玩：`isBot=true` 的玩家不是注册用户，不得被客户端当作普通用户举报/排行对象；公开牌桌入座后自动补足至少 3 名电脑并自动开局/续局，私密房与锦标赛不添加电脑；公开牌桌/预约 `maxPlayers < 4` 在开启电脑陪玩时返回 400。

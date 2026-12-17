@@ -108,6 +108,7 @@ export interface RoomSummary {
   status: 'open' | 'closed';
   phase: 'waiting' | 'preflop' | 'flop' | 'turn' | 'river' | 'showdown';
   playerCount: number;
+  botCount: number;
   spectatorCount: number;
   hostId: string;
   hostName: string;
@@ -157,6 +158,7 @@ export interface ClientPlayer {
   isBigBlind: boolean;
   frame: string | null;
   title: string | null;
+  isBot: boolean;
 }
 
 export interface ClientAvailableActions {
@@ -177,6 +179,7 @@ export interface ClientResult {
     handLabel: string;
     won: number;
     folded: boolean;
+    isBot: boolean;
   }>;
   pots: Array<{ amount: number; winners: string[] }>;
   message: string;
@@ -253,6 +256,7 @@ export interface HandPlayerRecord {
   endStack: number;
   delta: number;
   handLabel: string | null;
+  isBot?: boolean;
 }
 
 export interface HandDetail {

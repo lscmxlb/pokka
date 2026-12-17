@@ -745,6 +745,9 @@ export function TablePage() {
                               <span className="truncate text-sm font-medium text-[var(--text-0)]">
                                 {entry.name}
                               </span>
+                              {entry.isBot && (
+                                <span className="badge badge-purple !px-1.5 !py-0 !text-[10px]">电脑</span>
+                              )}
                               {entry.playerId === viewerId && (
                                 <span className="badge badge-gold !px-1.5 !py-0 !text-[10px]">我</span>
                               )}
@@ -1280,7 +1283,12 @@ function JoinPanel({
               <InfoTile label="已入座" value={`${room.playerCount} / ${room.maxPlayers}`} />
               <InfoTile label="行动倒计时" value={`${room.turnTimeoutSec} 秒`} />
               <InfoTile label="补码" value={isTournament ? '锦标赛不允许补码' : room.allowRebuy ? '允许（牌局间隙）' : '不允许'} />
-              <InfoTile label="房间类型" value={isTournament ? '锦标赛牌桌' : room.isPrivate ? '私密房间' : '公开房间'} />
+              <InfoTile
+                label="房间类型"
+                value={`${isTournament ? '锦标赛牌桌' : room.isPrivate ? '私密房间' : '公开房间'}${
+                  room.botCount > 0 ? ` · 电脑 ${room.botCount}` : ''
+                }`}
+              />
             </div>
 
             <div className="mt-5 rounded-xl border border-white/[0.06] bg-black/20 p-3.5 text-xs leading-6 text-[var(--text-2)]">
@@ -1294,6 +1302,9 @@ function JoinPanel({
                 <>
                   <div>· 买入筹码将从钱包余额中扣除，离桌时按桌上剩余筹码自动结算返还。</div>
                   <div>· 服务端权威规则，行动超时自动过牌或弃牌，连续 3 次超时自动离座。</div>
+                  {!room.isPrivate && (
+                    <div>· 公开牌桌入座后自动安排至少 3 名电脑玩家陪玩；电脑筹码不计入玩家资产、积分与排行。</div>
+                  )}
                   <div>· 本平台仅使用虚拟筹码，禁止任何形式的真钱交易。</div>
                 </>
               )}

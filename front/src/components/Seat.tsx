@@ -140,9 +140,12 @@ export function Seat({
             {titleItem.name}
           </div>
         )}
-        <div className="mt-1 max-w-full truncate text-[11px] font-medium text-[var(--text-0)] sm:text-xs">
-          {player.name}
-          {isSelf ? '（我）' : ''}
+        <div className="mt-1 flex max-w-full items-center justify-center gap-1 text-[11px] font-medium text-[var(--text-0)] sm:text-xs">
+          <span className="truncate">{player.name}</span>
+          {player.isBot && (
+            <span className="badge badge-purple !px-1.5 !py-0 !text-[9px] !leading-4">电脑</span>
+          )}
+          {isSelf ? <span className="shrink-0">（我）</span> : null}
         </div>
         <div className="text-[11px] font-semibold tabular-nums text-[#f0d9a6] sm:text-xs">
           ◉ {formatChips(player.stack)}
