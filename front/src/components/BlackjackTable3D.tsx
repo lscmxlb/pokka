@@ -2,10 +2,18 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type { ClientBlackjackPlayer, ClientBlackjackState } from '@poker/protocol';
-import { cardRank, cardSuit, isRedCard } from '../lib/format';
-import { cardPips, FACE_RANK_NAME, isFaceRank } from '../lib/cards';
-import { breakdownChips } from '../lib/chips';
+import { breakdownChips, CHIP_DENOMS } from '../lib/chips';
+import {
+  cardTexture,
+  chipFaceTexture,
+  chipSideTexture,
+  feltTexture,
+  radialShadowTexture,
+  roundedRect,
+} from '../lib/tableTextures3d';
 import type { DealerAction } from './DealerFigure';
+import dealerIdleUrl from '../assets/dealer-idle.webp';
+import dealerDealUrl from '../assets/dealer-deal.webp';
 
 interface BlackjackTable3DProps {
   state: ClientBlackjackState;
@@ -28,196 +36,24 @@ interface DealAnim {
   scaleTo: number;
 }
 
-const CARD_W = 0.34;
-const CARD_H = 0.476;
+const CARD_W = 0.36;
+const CARD_H = 0.504;
 const CARD_Y = 0.108;
 const DEALER_SCALE = 1.04;
-const PLAYER_SCALE = 0.74;
+const PLAYER_SCALE = 0.58;
+const CHIP_R = 0.095;
+const CHIP_H = 0.026;
+const CHIP_Y_STEP = 0.028;
+const CHIP_COL_STEP = 0.17;
+const DEALER_Z = -1.0;
+const DEALER_PHOTO_W = 1.12;
+const DEALER_PHOTO_H = DEALER_PHOTO_W * (1008 / 800);
+const DEALER_BASE_Y = 0.04 + DEALER_PHOTO_H / 2;
 const MAX_SEATS = 7;
 const MAX_HANDS = 2;
 const MAX_HAND_CARDS = 10;
 const MAX_DEALER_CARDS = 12;
 const CAM_LOOK = new THREE.Vector3(0, 0.5, -0.16);
-
-function roundedRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.lineTo(x + w - r, y);
-  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r);
-  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h);
-  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r);
-  ctx.quadraticCurveTo(x, y, x + r, y);
-  ctx.closePath();
-}
-
-function cardTexture(card: string | null, faceDown = false): THREE.CanvasTexture {
-  const W = 420;
-  const H = 588;
-  const canvas = document.createElement('canvas');
-  canvas.width = W;
-  canvas.height = H;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    ctx.lineJoin = 'round';
-    ctx.lineCap = 'round';
-    const cx = 12;
-    const cy = 10;
-    const cw = W - 24;
-    const ch = H - 20;
-    const cr = 36;
-    if (faceDown) {
-      roundedRect(ctx, cx, cy, cw, ch, cr);
-      const grad = ctx.createLinearGradient(0, 0, W, H);
-      grad.addColorStop(0, '#1b4d42');
-      grad.addColorStop(1, '#0b2620');
-      ctx.fillStyle = grad;
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(212,168,83,0.75)';
-      ctx.lineWidth = 12;
-      ctx.stroke();
-      const ew = W * 0.58;
-      const eh = H * 0.7;
-      roundedRect(ctx, (W - ew) / 2, (H - eh) / 2, ew, eh, 26);
-      ctx.fillStyle = 'rgba(6,20,15,0.5)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(212,168,83,0.55)';
-      ctx.lineWidth = 5;
-      ctx.stroke();
-      ctx.fillStyle = 'rgba(240,217,166,0.9)';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.font = '900 132px Georgia, "Times New Roman", serif';
-      ctx.fillText('♠', W / 2, H / 2 + 2);
-    } else if (card) {
-      const red = isRedCard(card);
-      const ink = red ? '#c62828' : '#14181c';
-      const rank = cardRank(card);
-      const suit = cardSuit(card);
-      roundedRect(ctx, cx, cy, cw, ch, cr);
-      ctx.fillStyle = '#fffdf7';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(15,24,20,0.5)';
-      ctx.lineWidth = 7;
-      ctx.stroke();
-      const serif = 'Georgia, "Times New Roman", serif';
-      const scale = W / 52;
-      ctx.fillStyle = ink;
-      const drawCorner = (mirror: boolean) => {
-        const left = W * 0.06;
-        const top = H * 0.045;
-        const rankFont = 15 * scale;
-        const suitFont = 12.4 * scale;
-        ctx.save();
-        ctx.font = `900 ${rankFont}px ${serif}`;
-        const rankW = ctx.measureText(rank).width;
-        ctx.font = `900 ${suitFont}px ${serif}`;
-        const suitW = ctx.measureText(suit).width;
-        const blockW = Math.max(rankW, suitW);
-        if (mirror) {
-          ctx.translate(W - left, H - top);
-          ctx.rotate(Math.PI);
-        } else {
-          ctx.translate(left, top);
-        }
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.font = `900 ${rankFont}px ${serif}`;
-        ctx.fillText(rank, blockW / 2, rankFont * 0.48);
-        ctx.font = `900 ${suitFont}px ${serif}`;
-        ctx.fillText(suit, blockW / 2, rankFont * 0.9 + suitFont * 0.5);
-        ctx.restore();
-      };
-      drawCorner(false);
-      drawCorner(true);
-      if (rank === 'A') {
-        ctx.font = `900 ${Math.round(33 * scale)}px ${serif}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(suit, W / 2, H / 2);
-      } else if (isFaceRank(rank)) {
-        roundedRect(ctx, W * 0.11, H * 0.08, W * 0.78, H * 0.84, 8);
-        ctx.fillStyle = 'rgba(212,168,83,0.08)';
-        ctx.fill();
-        ctx.strokeStyle = ink;
-        ctx.lineWidth = 8;
-        ctx.stroke();
-        ctx.fillStyle = ink;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        const suitFont = 32;
-        const rankFont = 90;
-        const nameFont = 18;
-        const gap = 14;
-        const total = suitFont + rankFont + nameFont + gap * 2;
-        let y = H / 2 - total / 2;
-        ctx.font = `900 ${suitFont}px ${serif}`;
-        ctx.fillText(suit, W / 2, y + suitFont / 2);
-        y += suitFont + gap;
-        ctx.font = `900 ${rankFont}px ${serif}`;
-        ctx.fillText(rank, W / 2, y + rankFont / 2);
-        y += rankFont + gap;
-        ctx.font = `800 ${nameFont}px ${serif}`;
-        ctx.fillText(FACE_RANK_NAME[rank], W / 2, y + nameFont / 2);
-      } else {
-        const insetX = W * 0.18;
-        const insetY = H * 0.12;
-        const areaW = W - insetX * 2;
-        const areaH = H - insetY * 2;
-        const pipFont = rank === '10' ? 66 : rank === '9' ? 74 : 82;
-        ctx.font = `800 ${pipFont}px ${serif}`;
-        ctx.textAlign = 'center';
-        ctx.textBaseline = 'middle';
-        for (const pip of cardPips(card)) {
-          ctx.save();
-          ctx.translate(insetX + (pip.x / 100) * areaW, insetY + (pip.y / 100) * areaH);
-          if (pip.invert) ctx.rotate(Math.PI);
-          ctx.fillStyle = ink;
-          ctx.fillText(suit, 0, 0);
-          ctx.restore();
-        }
-      }
-    }
-  }
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.anisotropy = 8;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-function feltTexture(): THREE.CanvasTexture {
-  const S = 512;
-  const canvas = document.createElement('canvas');
-  canvas.width = S;
-  canvas.height = S;
-  const ctx = canvas.getContext('2d');
-  if (ctx) {
-    const img = ctx.createImageData(S, S);
-    for (let i = 0; i < img.data.length; i += 4) {
-      const n = 80 + Math.random() * 55;
-      img.data[i] = n * 0.55;
-      img.data[i + 1] = n;
-      img.data[i + 2] = n * 0.78;
-      img.data[i + 3] = 24;
-    }
-    ctx.putImageData(img, 0, 0);
-  }
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
-  return tex;
-}
 
 function gameLabelTexture(): THREE.CanvasTexture {
   const W = 1024;
@@ -248,6 +84,26 @@ function gameLabelTexture(): THREE.CanvasTexture {
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
+  return tex;
+}
+
+function dealerHaloTexture(): THREE.CanvasTexture {
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  if (ctx) {
+    ctx.clearRect(0, 0, S, S);
+    const g = ctx.createRadialGradient(S / 2, S * 0.42, 20, S / 2, S * 0.5, S * 0.5);
+    g.addColorStop(0, 'rgba(255, 224, 170, 0.42)');
+    g.addColorStop(0.45, 'rgba(212, 168, 83, 0.16)');
+    g.addColorStop(1, 'rgba(212, 168, 83, 0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(0, 0, S, S);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
@@ -349,19 +205,29 @@ export default function BlackjackTable3D({
     camDist: number;
     feltMat: THREE.MeshStandardMaterial;
     dealerGroup: THREE.Group;
-    dealerArm: THREE.Group;
+    dealerIdle: THREE.Mesh;
+    dealerDeal: THREE.Mesh;
+    dealerBlend: number;
     dealerLight: THREE.PointLight;
     dealerTag: THREE.Sprite;
     seatGroup: THREE.Group;
     chipGroup: THREE.Group;
+    chipGeo: THREE.CylinderGeometry;
     chipMats: Map<number, THREE.Material[]>;
+    shadowGeo: THREE.PlaneGeometry;
+    shadowMat: THREE.MeshBasicMaterial;
+    baseGeo: THREE.CylinderGeometry;
+    baseTrimGeo: THREE.TorusGeometry;
+    baseMat: THREE.MeshStandardMaterial;
+    turnMat: THREE.MeshStandardMaterial;
+    trimMat: THREE.MeshStandardMaterial;
     cardGeo: THREE.PlaneGeometry;
     dealerCardMeshes: THREE.Mesh[];
     playerCardMeshes: THREE.Mesh[][][];
     dealAnims: DealAnim[];
   } | null>(null);
 
-  const textureCache = useRef(new Map<string, THREE.CanvasTexture>());
+  const textureCache = useRef(new Map<string, THREE.Texture>());
   const prevCardsRef = useRef<{ round: number; cards: Map<string, string> }>({
     round: -1,
     cards: new Map(),
@@ -454,9 +320,9 @@ export default function BlackjackTable3D({
     const feltMat = new THREE.MeshStandardMaterial({
       color: new THREE.Color(felt || '#0f3b2d'),
       map: feltTex,
-      roughness: 0.92,
+      roughness: 0.94,
       metalness: 0.02,
-      envMapIntensity: 0.35,
+      envMapIntensity: 0.15,
     });
     const feltMesh = new THREE.Mesh(new THREE.CylinderGeometry(1, 1, 0.09, 72), feltMat);
     feltMesh.scale.set(1.57, 1, 1.0);
@@ -483,155 +349,63 @@ export default function BlackjackTable3D({
     table.add(label);
     scene.add(table);
 
-    // Dealer character group.
+    // Realistic photo-cutout dealer (face cropped out of frame, original artwork).
     const dealerGroup = new THREE.Group();
-    dealerGroup.position.set(0, 0, -1.06);
-    const skinMat = new THREE.MeshStandardMaterial({ color: 0xf8cdb4, roughness: 0.55, metalness: 0.02 });
-    const hairMat = new THREE.MeshStandardMaterial({ color: 0x2c1717, roughness: 0.4, metalness: 0.12 });
-    const dressMat = new THREE.MeshStandardMaterial({ color: 0x6e1b2e, roughness: 0.62, metalness: 0.08 });
-    const vestMat = new THREE.MeshStandardMaterial({ color: 0x121219, roughness: 0.55, metalness: 0.18, side: THREE.DoubleSide });
-    const whiteMat = new THREE.MeshStandardMaterial({ color: 0xfff8ee, roughness: 0.65, metalness: 0.02 });
-    const goldMat = new THREE.MeshStandardMaterial({ color: 0xd4a853, roughness: 0.24, metalness: 0.9, envMapIntensity: 1.2 });
-    const redMat = new THREE.MeshStandardMaterial({ color: 0x9c2038, roughness: 0.42, metalness: 0.1 });
-    const darkMat = new THREE.MeshStandardMaterial({ color: 0x0b0a10, roughness: 0.5, metalness: 0.2 });
+    dealerGroup.position.set(0, 0, DEALER_Z);
 
-    const dress = new THREE.Mesh(new THREE.CylinderGeometry(0.14, 0.34, 0.86, 28), dressMat);
-    dress.position.y = 0.5;
-    dealerGroup.add(dress);
-    const shirt = new THREE.Mesh(new THREE.CylinderGeometry(0.125, 0.21, 0.56, 22), whiteMat);
-    shirt.position.y = 0.96;
-    dealerGroup.add(shirt);
-    const vest = new THREE.Mesh(
-      new THREE.CylinderGeometry(0.15, 0.24, 0.58, 28, 1, true, 0.62, Math.PI * 2 - 1.24),
-      vestMat,
-    );
-    vest.position.y = 0.96;
-    dealerGroup.add(vest);
-    const lapelL = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.45, 0.03), darkMat);
-    lapelL.position.set(-0.085, 1.0, 0.195);
-    lapelL.rotation.z = -0.22;
-    dealerGroup.add(lapelL);
-    const lapelR = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.45, 0.03), darkMat);
-    lapelR.position.set(0.085, 1.0, 0.195);
-    lapelR.rotation.z = 0.22;
-    dealerGroup.add(lapelR);
-    for (let i = 0; i < 3; i += 1) {
-      const btn = new THREE.Mesh(new THREE.SphereGeometry(0.022, 14, 10), goldMat);
-      btn.position.set(0, 0.84 + i * 0.14, 0.225 - i * 0.012);
-      dealerGroup.add(btn);
-    }
-    const bowL = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.062, 0.04), redMat);
-    bowL.position.set(-0.07, 1.22, 0.15);
-    bowL.rotation.z = -0.32;
-    dealerGroup.add(bowL);
-    const bowR = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.062, 0.04), redMat);
-    bowR.position.set(0.07, 1.22, 0.15);
-    bowR.rotation.z = 0.32;
-    dealerGroup.add(bowR);
-    const bowKnot = new THREE.Mesh(new THREE.SphereGeometry(0.033, 14, 10), goldMat);
-    bowKnot.position.set(0, 1.22, 0.17);
-    dealerGroup.add(bowKnot);
-    const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.058, 0.068, 0.16, 18), skinMat);
-    neck.position.set(0, 1.3, 0.02);
-    dealerGroup.add(neck);
-
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.17, 28, 22), skinMat);
-    head.scale.set(0.96, 1.08, 0.94);
-    head.position.set(0, 1.47, 0.035);
-    dealerGroup.add(head);
-
-    const hairBack = new THREE.Mesh(new THREE.SphereGeometry(0.19, 26, 20), hairMat);
-    hairBack.scale.set(1.08, 1.22, 1.0);
-    hairBack.position.set(0, 1.45, -0.06);
-    dealerGroup.add(hairBack);
-    const hairSideL = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.38, 4, 12), hairMat);
-    hairSideL.position.set(-0.17, 1.24, -0.03);
-    hairSideL.rotation.z = -0.08;
-    dealerGroup.add(hairSideL);
-    const hairSideR = new THREE.Mesh(new THREE.CapsuleGeometry(0.055, 0.38, 4, 12), hairMat);
-    hairSideR.position.set(0.17, 1.24, -0.03);
-    hairSideR.rotation.z = 0.08;
-    dealerGroup.add(hairSideR);
-    const bangs = new THREE.Mesh(new THREE.SphereGeometry(0.166, 26, 18), hairMat);
-    bangs.scale.set(1.03, 0.56, 0.9);
-    bangs.position.set(0.015, 1.57, 0.075);
-    bangs.rotation.z = -0.1;
-    dealerGroup.add(bangs);
-
-    const eyeWhiteMat = new THREE.MeshStandardMaterial({ color: 0xfffdf8, roughness: 0.35 });
-    const irisMat = new THREE.MeshStandardMaterial({ color: 0x36544b, roughness: 0.25, metalness: 0.1 });
-    for (const side of [-1, 1]) {
-      const white = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), eyeWhiteMat);
-      white.scale.set(1.15, 0.78, 0.5);
-      white.position.set(side * 0.063, 1.48, 0.148);
-      dealerGroup.add(white);
-      const iris = new THREE.Mesh(new THREE.SphereGeometry(0.017, 14, 10), irisMat);
-      iris.position.set(side * 0.063, 1.48, 0.166);
-      dealerGroup.add(iris);
-      const earring = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 10), goldMat);
-      earring.position.set(side * 0.17, 1.36, 0.03);
-      dealerGroup.add(earring);
-    }
-    const lips = new THREE.Mesh(
-      new THREE.SphereGeometry(0.022, 14, 10),
-      new THREE.MeshStandardMaterial({ color: 0xc54558, roughness: 0.4 }),
-    );
-    lips.scale.set(1.6, 0.55, 0.55);
-    lips.position.set(0, 1.385, 0.172);
-    dealerGroup.add(lips);
-
-    const badge = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.06, 0.02), goldMat);
-    badge.position.set(0.12, 0.83, 0.208);
-    badge.rotation.y = 0.1;
-    dealerGroup.add(badge);
-
-    const shoe = new THREE.Mesh(
-      new THREE.BoxGeometry(0.34, 0.18, 0.24),
-      new THREE.MeshStandardMaterial({ color: 0x231b19, roughness: 0.45, metalness: 0.35 }),
-    );
-    shoe.position.set(-0.46, 0.42, 0.28);
-    shoe.rotation.y = 0.18;
-    dealerGroup.add(shoe);
-    const shoeTop = new THREE.Mesh(
-      new THREE.BoxGeometry(0.28, 0.04, 0.18),
-      new THREE.MeshStandardMaterial({ color: 0x2f5d4e, roughness: 0.6, metalness: 0.1 }),
-    );
-    shoeTop.position.set(-0.46, 0.52, 0.28);
-    shoeTop.rotation.y = 0.18;
-    dealerGroup.add(shoeTop);
-
-    const makeArm = (side: 1 | -1) => {
-      const arm = new THREE.Group();
-      arm.position.set(side * 0.2, 1.12, 0.05);
-      const sleeve = new THREE.Mesh(new THREE.CylinderGeometry(0.055, 0.048, 0.34, 16), vestMat);
-      sleeve.position.y = -0.17;
-      arm.add(sleeve);
-      const hand = new THREE.Mesh(new THREE.SphereGeometry(0.052, 16, 12), skinMat);
-      hand.position.y = -0.37;
-      arm.add(hand);
-      return arm;
+    const textureLoader = new THREE.TextureLoader();
+    const loadDealerTexture = (url: string) => {
+      const tex = textureLoader.load(url);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy());
+      return tex;
     };
-    const leftArm = makeArm(-1);
-    leftArm.rotation.z = -0.42;
-    leftArm.rotation.x = 0.16;
-    dealerGroup.add(leftArm);
-    const dealerArm = makeArm(1);
-    dealerArm.rotation.z = -0.4;
-    dealerArm.rotation.x = 0.2;
-    dealerGroup.add(dealerArm);
+    const idleTex = loadDealerTexture(dealerIdleUrl);
+    const dealTex = loadDealerTexture(dealerDealUrl);
+    textureCache.current.set('dealer-idle', idleTex);
+    textureCache.current.set('dealer-deal', dealTex);
 
-    const heldCardTex = cardTexture('Ah');
-    textureCache.current.set('c:Ah', heldCardTex);
-    const heldCard = new THREE.Mesh(
-      new THREE.PlaneGeometry(CARD_W * 0.55, CARD_H * 0.55),
-      new THREE.MeshBasicMaterial({ map: heldCardTex, transparent: true, side: THREE.DoubleSide, toneMapped: false }),
+    const haloCanvasTex = dealerHaloTexture();
+    textureCache.current.set('dealer-halo', haloCanvasTex);
+    const halo = new THREE.Mesh(
+      new THREE.PlaneGeometry(2.7, 2.35),
+      new THREE.MeshBasicMaterial({
+        map: haloCanvasTex,
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending,
+        toneMapped: false,
+      }),
     );
-    heldCard.position.set(0.01, -0.44, 0.1);
-    heldCard.rotation.set(-0.35, 0.1, 0.08);
-    dealerArm.add(heldCard);
+    halo.position.set(0, 0.98, -0.06);
+    halo.renderOrder = 1;
+    dealerGroup.add(halo);
 
-    const dealerLight = new THREE.PointLight(0xffd58a, 2.0, 4.2, 2);
-    dealerLight.position.set(0, 1.86, 0.55);
+    const dealerPhotoGeo = new THREE.PlaneGeometry(DEALER_PHOTO_W, DEALER_PHOTO_H);
+    const makeDealerPhoto = (map: THREE.Texture) =>
+      new THREE.Mesh(
+        dealerPhotoGeo,
+        new THREE.MeshBasicMaterial({
+          map,
+          transparent: true,
+          depthWrite: false,
+          toneMapped: false,
+          side: THREE.DoubleSide,
+        }),
+      );
+    const dealerIdle = makeDealerPhoto(idleTex);
+    dealerIdle.position.set(0, DEALER_BASE_Y, 0);
+    dealerIdle.renderOrder = 4;
+    dealerGroup.add(dealerIdle);
+    const dealerDeal = makeDealerPhoto(dealTex);
+    dealerDeal.position.set(0, DEALER_BASE_Y, 0.002);
+    dealerDeal.material.opacity = 0;
+    dealerDeal.renderOrder = 5;
+    dealerGroup.add(dealerDeal);
+
+    const dealerLight = new THREE.PointLight(0xffd9a0, 2.2, 4.8, 2);
+    dealerLight.position.set(0, 1.55, 0.75);
     dealerGroup.add(dealerLight);
 
     const dealerTagTex = dealerTagTexture();
@@ -639,8 +413,8 @@ export default function BlackjackTable3D({
     const dealerTag = new THREE.Sprite(
       new THREE.SpriteMaterial({ map: dealerTagTex, transparent: true, depthWrite: false }),
     );
-    dealerTag.scale.set(0.95, 0.22, 1);
-    dealerTag.position.set(0, 1.88, 0.2);
+    dealerTag.scale.set(0.92, 0.215, 1);
+    dealerTag.position.set(0, 1.71, 0.3);
     dealerGroup.add(dealerTag);
     scene.add(dealerGroup);
 
@@ -649,21 +423,59 @@ export default function BlackjackTable3D({
     const chipGroup = new THREE.Group();
     scene.add(chipGroup);
 
-    const chipGeo = new THREE.CylinderGeometry(0.09, 0.09, 0.025, 40);
+    // Shared classic four-color PBR chips with textured faces and rim (same as Hold'em 3D).
+    const chipGeo = new THREE.CylinderGeometry(CHIP_R, CHIP_R, CHIP_H, 48);
+    const shadowTex = radialShadowTexture();
+    textureCache.current.set('shadow', shadowTex);
+    const shadowGeo = new THREE.PlaneGeometry(1, 1);
+    const shadowMat = new THREE.MeshBasicMaterial({
+      map: shadowTex,
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
     const chipMats = new Map<number, THREE.Material[]>();
-    const denoms = [
-      { value: 1000, color: 0xa9843f, ring: 0xf3e3b8 },
-      { value: 500, color: 0x2a557d, ring: 0xcfe1f2 },
-      { value: 100, color: 0x1f2228, ring: 0xd6d9e0 },
-      { value: 25, color: 0x226346, ring: 0xc9eeda },
-      { value: 5, color: 0x9f2f2c, ring: 0xf3cfc9 },
-      { value: 1, color: 0xd8d2c1, ring: 0x8d846e },
-    ];
-    for (const d of denoms) {
-      const side = new THREE.MeshStandardMaterial({ color: d.color, roughness: 0.38, metalness: 0.25 });
-      const face = new THREE.MeshStandardMaterial({ color: d.ring, roughness: 0.5, metalness: 0.15 });
-      chipMats.set(d.value, [side, face, face]);
+    for (const denom of CHIP_DENOMS) {
+      const sideTex = chipSideTexture(denom.value);
+      textureCache.current.set(`chip-side:${denom.value}`, sideTex);
+      const faceTex = chipFaceTexture(denom.value);
+      textureCache.current.set(`chip:${denom.value}`, faceTex);
+      const isGold = denom.value === 1000;
+      const side = new THREE.MeshStandardMaterial({
+        map: sideTex,
+        roughness: isGold ? 0.34 : 0.58,
+        metalness: isGold ? 0.42 : 0.06,
+        envMapIntensity: isGold ? 0.9 : 0.35,
+      });
+      const face = new THREE.MeshStandardMaterial({
+        map: faceTex,
+        roughness: isGold ? 0.36 : 0.52,
+        metalness: isGold ? 0.32 : 0.05,
+        envMapIntensity: isGold ? 0.9 : 0.3,
+      });
+      chipMats.set(denom.value, [side, face, face]);
     }
+    const baseGeo = new THREE.CylinderGeometry(0.155, 0.168, 0.032, 48);
+    const baseTrimGeo = new THREE.TorusGeometry(0.154, 0.0055, 8, 64);
+    const baseMat = new THREE.MeshStandardMaterial({
+      color: 0x16261f,
+      roughness: 0.55,
+      metalness: 0.2,
+      envMapIntensity: 0.4,
+    });
+    const turnMat = new THREE.MeshStandardMaterial({
+      color: 0xffd978,
+      emissive: 0xd4a853,
+      emissiveIntensity: 0.85,
+      roughness: 0.3,
+      metalness: 0.5,
+    });
+    const trimMat = new THREE.MeshStandardMaterial({
+      color: 0xc9a45c,
+      roughness: 0.28,
+      metalness: 0.9,
+      envMapIntensity: 1.1,
+    });
 
     const cardGeo = new THREE.PlaneGeometry(CARD_W, CARD_H);
     const makeCardMesh = () =>
@@ -719,12 +531,22 @@ export default function BlackjackTable3D({
       camDist,
       feltMat,
       dealerGroup,
-      dealerArm,
+      dealerIdle,
+      dealerDeal,
+      dealerBlend: 0,
       dealerLight,
       dealerTag,
       seatGroup,
       chipGroup,
+      chipGeo,
       chipMats,
+      shadowGeo,
+      shadowMat,
+      baseGeo,
+      baseTrimGeo,
+      baseMat,
+      turnMat,
+      trimMat,
       cardGeo,
       dealerCardMeshes,
       playerCardMeshes,
@@ -733,38 +555,48 @@ export default function BlackjackTable3D({
 
     let frameId = 0;
     const started = performance.now();
+    let lastFrame = started;
     const render = (nowMs: number) => {
       const ctx = sceneRef.current;
       if (!ctx) return;
+      const dt = Math.min(0.06, Math.max(0.001, (nowMs - lastFrame) / 1000));
+      lastFrame = nowMs;
       const t = (nowMs - started) / 1000;
       camera.position.copy(CAM_LOOK).addScaledVector(ctx.camDir, ctx.camDist);
       camera.position.x += Math.sin(t * 0.35) * 0.055;
       camera.position.y += Math.sin(t * 0.5) * 0.025;
       camera.lookAt(CAM_LOOK);
 
-      const idle = Math.sin(t * 1.25) * 0.025;
       const act = actionRef.current;
       const elapsed = nowMs - act.since;
-      let armRot = idle;
-      let dealerScale = 1 + Math.sin(t * 1.15) * 0.006;
-      let glow = 1.9 + Math.sin(t * 1.8) * 0.25;
+      let lean = 0;
+      let scalePulse = 0;
+      let glow = 2.0 + Math.sin(t * 1.8) * 0.22;
+      let targetBlend = 0;
       if (act.action === 'deal' && elapsed < 620) {
-        const p = elapsed / 620;
-        armRot = Math.sin(p * Math.PI * 2) * 0.55 - 0.2;
-        glow = 2.2 + Math.sin(p * Math.PI) * 2.2;
+        const p = Math.min(1, elapsed / 620);
+        targetBlend = 1;
+        lean = Math.sin(p * Math.PI) * 0.07;
+        glow = 2.2 + Math.sin(p * Math.PI) * 2.0;
       } else if (act.action === 'reveal' && elapsed < 950) {
         const p = Math.min(1, elapsed / 950);
-        dealerScale = 1 + Math.sin(p * Math.PI) * 0.045;
-        glow = 2.2 + Math.sin(p * Math.PI) * 4.2;
-        armRot = Math.sin(p * Math.PI) * -0.35;
+        targetBlend = 0;
+        scalePulse = Math.sin(p * Math.PI) * 0.028;
+        glow = 2.2 + Math.sin(p * Math.PI) * 3.6;
       } else if (act.action === 'payout' && elapsed < 950) {
         const p = Math.min(1, elapsed / 950);
-        armRot = Math.sin(p * Math.PI * 2) * 0.32 - 0.15;
-        glow = 2.2 + Math.sin(p * Math.PI) * 2.4;
+        targetBlend = 1;
+        lean = Math.sin(p * Math.PI * 2) * 0.035;
+        glow = 2.2 + Math.sin(p * Math.PI) * 2.2;
       }
-      ctx.dealerArm.rotation.z = -0.4 + armRot;
-      ctx.dealerArm.rotation.x = 0.2 + Math.sin(t * 1.25 + 0.6) * 0.05;
-      ctx.dealerGroup.scale.setScalar(dealerScale);
+      ctx.dealerBlend += (targetBlend - ctx.dealerBlend) * Math.min(1, dt * 11);
+      (ctx.dealerDeal.material as THREE.MeshBasicMaterial).opacity = ctx.dealerBlend;
+      (ctx.dealerIdle.material as THREE.MeshBasicMaterial).opacity = 1 - ctx.dealerBlend;
+      const breathe = Math.sin(t * 1.25) * 0.006;
+      ctx.dealerIdle.position.y = DEALER_BASE_Y + breathe;
+      ctx.dealerDeal.position.y = DEALER_BASE_Y + breathe + 0.012;
+      ctx.dealerGroup.position.z = DEALER_Z + lean;
+      ctx.dealerGroup.scale.setScalar(1 + scalePulse + Math.sin(t * 1.1) * 0.0035);
       ctx.dealerLight.intensity = glow;
 
       for (let i = ctx.dealAnims.length - 1; i >= 0; i -= 1) {
@@ -816,6 +648,10 @@ export default function BlackjackTable3D({
         else mat?.dispose();
       });
       chipGeo.dispose();
+      baseGeo.dispose();
+      baseTrimGeo.dispose();
+      shadowGeo.dispose();
+      dealerPhotoGeo.dispose();
       cardGeo.dispose();
       sceneRef.current = null;
     };
@@ -826,7 +662,7 @@ export default function BlackjackTable3D({
     const ctx = sceneRef.current;
     if (!ctx) return;
     const cache = textureCache.current;
-    const getTexture = (key: string, factory: () => THREE.CanvasTexture) => {
+    const getTexture = (key: string, factory: () => THREE.Texture) => {
       let tex = cache.get(key);
       if (!tex) {
         tex = factory();
@@ -880,7 +716,7 @@ export default function BlackjackTable3D({
       const existingIdx = nextAnims.findIndex((a) => a.mesh === mesh);
       if (cardChanged) {
         if (existingIdx >= 0) nextAnims.splice(existingIdx, 1);
-        const from = new THREE.Vector3(0.62, 0.72, -0.98);
+        const from = new THREE.Vector3(-0.14, 0.74, -0.92);
         mesh.visible = false;
         mesh.position.copy(from);
         mesh.scale.setScalar(scaleTo * 0.72);
@@ -916,7 +752,7 @@ export default function BlackjackTable3D({
         dealerItems.push({ key: 'd:1', card: '', faceDown: true });
       }
     }
-    const dealerStep = 0.34 * DEALER_SCALE;
+    const dealerStep = 0.36 * DEALER_SCALE;
     dealerItems.forEach((item, i) => {
       const mesh = ctx.dealerCardMeshes[i];
       if (!mesh) return;
@@ -932,14 +768,14 @@ export default function BlackjackTable3D({
       if (p.seatIndex < 0 || p.seatIndex >= MAX_SEATS) continue;
       const pos = seatPosition(p.seatIndex, state.maxPlayers, seatCount);
       const showCards = state.phase !== 'waiting' && state.phase !== 'betting';
-      const baseX = pos.x * 0.83;
+      const baseX = pos.x * 0.86;
       const baseZ = pos.z * 0.8;
       const handCount = p.hands.length;
       p.hands.forEach((hand, hi) => {
         if (hi >= MAX_HANDS) return;
         if (!showCards) return;
         const len = Math.min(hand.cards.length, MAX_HAND_CARDS);
-        const step = 0.135 * PLAYER_SCALE * 1.55;
+        const step = 0.14 * PLAYER_SCALE * 1.5;
         const handShift = handCount > 1 ? (hi === 0 ? -0.23 : 0.23) : 0;
         hand.cards.slice(0, len).forEach((card, ci) => {
           const mesh = ctx.playerCardMeshes[p.seatIndex][hi][ci];
@@ -974,28 +810,22 @@ export default function BlackjackTable3D({
     const chipGroup = ctx.chipGroup;
     while (chipGroup.children.length > 0) chipGroup.remove(chipGroup.children[0]);
 
-    const baseGeo = new THREE.CylinderGeometry(0.155, 0.168, 0.032, 40);
-    const baseMat = new THREE.MeshStandardMaterial({ color: 0x10251c, roughness: 0.58, metalness: 0.2 });
-    const turnMat = new THREE.MeshStandardMaterial({ color: 0x1a3a2c, roughness: 0.45, metalness: 0.3, emissive: 0x4a3a12, emissiveIntensity: 0.6 });
-    const trimGeo = new THREE.TorusGeometry(0.154, 0.006, 8, 48);
-    const trimMat = new THREE.MeshStandardMaterial({ color: 0xd4a853, roughness: 0.26, metalness: 0.9, envMapIntensity: 1.1 });
-    const shadowMat = new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.28, depthWrite: false });
-
     for (const p of state.players) {
       if (p.seatIndex < 0 || p.seatIndex >= MAX_SEATS) continue;
       const pos = seatPosition(p.seatIndex, state.maxPlayers, seatCount);
       const isTurn =
         state.phase === 'player_turns' && state.currentTurnPlayerId === p.id;
-      const shadow = new THREE.Mesh(new THREE.CircleGeometry(0.25, 28), shadowMat);
+      const shadow = new THREE.Mesh(ctx.shadowGeo, ctx.shadowMat);
       shadow.rotation.x = -Math.PI / 2;
-      shadow.scale.set(1.0, 1.16, 1);
-      shadow.position.set(pos.x, 0.092, pos.z);
+      shadow.scale.set(0.5, 0.58, 1);
+      shadow.position.set(pos.x, 0.0915, pos.z);
+      shadow.renderOrder = 0;
       seatGroup.add(shadow);
-      const base = new THREE.Mesh(baseGeo, isTurn ? turnMat : baseMat);
+      const base = new THREE.Mesh(ctx.baseGeo, isTurn ? ctx.turnMat : ctx.baseMat);
       base.position.set(pos.x, 0.105, pos.z);
       base.scale.set(1, 1, 1.1);
       seatGroup.add(base);
-      const trim = new THREE.Mesh(trimGeo, trimMat);
+      const trim = new THREE.Mesh(ctx.baseTrimGeo, ctx.trimMat);
       trim.rotation.x = Math.PI / 2;
       trim.position.set(pos.x, 0.123, pos.z);
       trim.scale.set(1, 1.1, 1);
@@ -1011,15 +841,27 @@ export default function BlackjackTable3D({
 
       if (p.bet > 0) {
         const groups = breakdownChips(p.bet, 3);
-        const bx = pos.x * 0.5;
-        const bz = pos.z * 0.52;
+        const bx = pos.x * 0.64;
+        const bz = pos.z * 0.55;
+        const chipScale = 0.72;
+        const colStep = CHIP_COL_STEP * chipScale;
+        const yStep = CHIP_Y_STEP * chipScale;
         groups.forEach((g, col) => {
           const mats = ctx.chipMats.get(g.value) ?? ctx.chipMats.get(1);
           if (!mats) return;
+          const colX = bx + (col - (groups.length - 1) / 2) * colStep;
+          const shadow = new THREE.Mesh(ctx.shadowGeo, ctx.shadowMat);
+          shadow.rotation.x = -Math.PI / 2;
+          shadow.position.set(colX, 0.096, bz);
+          shadow.scale.set(CHIP_R * chipScale * 3.2, CHIP_R * chipScale * 2.9, 1);
+          shadow.renderOrder = 0;
+          chipGroup.add(shadow);
           const visible = Math.min(g.count, 5);
           for (let i = 0; i < visible; i += 1) {
-            const chip = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 0.022, 28), mats);
-            chip.position.set(bx + (col - (groups.length - 1) / 2) * 0.16, 0.112 + i * 0.024, bz);
+            const chip = new THREE.Mesh(ctx.chipGeo, mats);
+            chip.scale.setScalar(chipScale);
+            chip.rotation.y = col * 0.35 + i * 0.21;
+            chip.position.set(colX, 0.112 + i * yStep, bz);
             chipGroup.add(chip);
           }
         });
